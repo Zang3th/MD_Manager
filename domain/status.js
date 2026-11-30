@@ -28,15 +28,13 @@ window.MDManager = window.MDManager || {};
 
   /** @param {MDFeature[]} features @param {(task: MDTask) => MDTodo[]} entriesForTask @returns {MDStatisticsCounts} */
   function statistics(features, entriesForTask) {
+    // The backlog is planning, not progress: statistics leave it out completely.
     const regularFeatures = features.filter(feature => !feature.isBacklog && !feature.isArchived && !feature.ignored);
-    const backlog = features.find(feature => feature.isBacklog && !feature.ignored);
     const archivedFeatures = features.filter(feature => feature.isArchived && !feature.ignored);
     const tasks = regularFeatures.flatMap(feature => feature.tasks.filter(task => !task.ignored));
-    const backlogTasks = backlog?.tasks.filter(task => !task.ignored) || [];
     const archivedTasks = archivedFeatures.flatMap(feature => feature.tasks.filter(task => !task.ignored));
     const featureEntries = regularFeatures.map(feature => feature.tasks.filter(task => !task.ignored).flatMap(entriesForTask));
     const entries = tasks.flatMap(entriesForTask);
-    const backlogEntries = backlogTasks.flatMap(entriesForTask);
     const archivedEntries = archivedTasks.flatMap(entriesForTask);
     const entryProgress = progress(entries);
     const activeEntries = featureEntries.reduce((open, featureTodos) => {
@@ -44,25 +42,22 @@ window.MDManager = window.MDManager || {};
       return featureState.inProgress ? open + featureTodos.length - featureState.done : open;
     }, 0);
     return {
-      features: { ...counts(featureEntries, featureTodos => featureTodos), backlog: "/", archive: archivedFeatures.length },
-      tasks: { ...counts(tasks, entriesForTask), backlog: backlogTasks.length, archive: archivedTasks.length },
-      entries: { done: entryProgress.done, active: activeEntries, open: entries.length - entryProgress.done, backlog: backlogEntries.length, archive: archivedEntries.length }
+      features: { ...counts(featureEntries, featureTodos => featureTodos), archive: archivedFeatures.length },
+      tasks: { ...counts(tasks, entriesForTask), archive: archivedTasks.length },
+      entries: { done: entryProgress.done, active: activeEntries, open: entries.length - entryProgress.done, archive: archivedEntries.length }
     };
   }
 
   /** @param {MDStatisticsCounts} statistics @returns {MDStatisticsOverview} */
   function overview(statistics) {
-    /** @param {MDStatusCounts & {backlog: number | string}} counts @param {number} open */
-    const segments = (counts, open) => {
-      const backlog = typeof counts.backlog === "number" ? counts.backlog : 0;
-      return { archive: counts.archive, done: counts.done, active: counts.active, open, backlog, total: counts.archive + counts.done + counts.active + open + backlog };
-    };
+    /** @param {MDStatusCounts} counts @param {number} open */
+    const segments = (counts, open) => ({ archive: counts.archive, done: counts.done, active: counts.active, open, total: counts.archive + counts.done + counts.active + open });
     const features = segments(statistics.features, statistics.features.open);
     const tasks = segments(statistics.tasks, statistics.tasks.open);
     // Todo "open" includes the open todos of active features; the distribution needs disjoint parts.
     const entries = segments(statistics.entries, statistics.entries.open - statistics.entries.active);
     const doneTodos = entries.archive + entries.done;
-    const plannedTodos = entries.total - entries.backlog;
+    const plannedTodos = entries.total;
     // Rounding must not report 100 % while a planned todo is still open.
     const todoPercentage = doneTodos === plannedTodos ? (plannedTodos ? 100 : 0) : Math.min(99, Math.round(doneTodos / plannedTodos * 100));
     return { features, tasks, entries, completedFeatures: features.archive + features.done, doneTodos, plannedTodos, todoPercentage };

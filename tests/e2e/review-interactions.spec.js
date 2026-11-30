@@ -81,30 +81,30 @@ for (const kind of ["task", "feature"]) {
 }
 
 const sortingFixture = `# Sorting
-#Ignore
+#Ignored
 ## Hidden feature
 ### Hidden feature task
 - [ ] Feature secret
 
 ## A
-#Ignore
+#Ignored
 ### Hidden first
 - [ ] First secret
 ### First
 - [ ] First item
-#Ignore
+#Ignored
 ### Hidden middle
 - [ ] Middle secret
 ### Second
 - [ ] Second item
 
-#Ignore
+#Ignored
 ## Hidden middle feature
 ### Hidden middle feature task
 - [ ] Middle feature secret
 
 ## B
-#Ignore
+#Ignored
 ### Hidden target
 - [ ] Target secret
 ### Target
@@ -112,7 +112,7 @@ const sortingFixture = `# Sorting
 
 #Backlog
 ## Backlog
-#Ignore
+#Ignored
 ### Hidden backlog
 - [ ] Backlog secret
 `;

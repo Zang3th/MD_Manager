@@ -13,6 +13,23 @@ window.MDManager = window.MDManager || {};
   const viewMenu = floating.create({ window, element: byId("viewOptions"), button: byId("toggleViewMenu"), inside: [container(".view-menu")], escape: false });
   const saveMenu = floating.create({ window, element: byId("externalActions"), button: byId("saveFile"), inside: [container(".save-menu")], escape: false });
   const helpMenu = floating.create({ window, element: byId("helpPopover"), button: byId("toggleHelp"), inside: [container(".help-menu")], escape: false });
+  const addMenu = floating.create({ window, element: byId("addOptions"), button: byId("addFeature"), inside: [container(".add-menu")], escape: false });
+  const tabSwitcher = byId("tabSwitcher");
+  // The title button is rendered anew with every render, so its aria-expanded is kept here, not by the popover.
+  const tabMenu = floating.create({ window, element: tabSwitcher, inside: [container(".title-menu")], escape: false, onClose() {
+    document.getElementById("tabSwitcherButton")?.setAttribute("aria-expanded", "false");
+    tabSortable?.destroy();
+    tabSortable = null;
+  } });
+  /** @type {{destroy(): void} | null} */
+  let tabSortable = null;
+  /** View state of each tab when it was left, while the file is open. @type {WeakMap<MDTab, MDViewState>} */
+  const tabViewStates = new WeakMap();
+  /** A drag in the switcher ends with a click on its entry, which must not select that tab. */
+  let tabDragged = false;
+  const tabDialog = /** @type {HTMLDialogElement} */ (byId("tabDialog"));
+  /** @type {((first: string, second: string) => string) | null} */
+  let tabDialogSubmit = null;
   /** @typedef {{kind: "task", value: MDTask, source: MDTask, expanded: boolean} | {kind: "feature", value: MDFeature, source: MDFeature, taskExpanded: boolean[], noteExpanded: boolean[]}} ClipboardEntry */
   /** @type {MDProject | null} */
   let project = null;
@@ -35,6 +52,10 @@ window.MDManager = window.MDManager || {};
   let saving = false;
   /** @type {((width: number) => void) | null} */
   let featureWidthCommitted = null;
+  /** The tab the Workspace shows; null for a file without tab headings or without a visible tab. @type {MDTab | null} */
+  let activeTab = null;
+  /** @type {((tab: MDTab | null) => void) | null} */
+  let selectTab = null;
   /** @type {((changes: MDViewOptions, viewState: MDViewState) => void) | null} */
   let viewOptionsChanged = null;
   /** @type {(() => void) | null} */
@@ -177,7 +198,7 @@ window.MDManager = window.MDManager || {};
     closeWorkspaceZoom();
     hoveredElement = null;
     if (!statisticsData) {
-      statisticsData = app.status.charts(project.features, (/** @type {MDTask} */ task) => app.render.taskContent(task).todos);
+      statisticsData = app.status.charts(app.domain.workspaceFeatures(project, true, activeTab), (/** @type {MDTask} */ task) => app.render.taskContent(task).todos);
       app.render.statistics(project, statisticsData);
       statisticsPlots = Array.from(document.querySelectorAll("#statisticsContent .statistics-plot"), element => ({ element, kind: /** @type {"scatter" | "histogram"} */ (element.dataset.chart), width: 0, height: 0 }));
     }
@@ -550,6 +571,18 @@ window.MDManager = window.MDManager || {};
     if (clipboard.length) startClipboardTracking();
     else stopClipboardTracking();
     placeClipboardIndicators();
+    markClipboardTabs();
+  }
+
+  /** Marks the title and the switcher entries when copied content comes from another tab. */
+  function markClipboardTabs() {
+    const activeProject = project;
+    const tabs = new Set(activeProject ? clipboard.map(entry => entry.kind === "feature" ? entry.source.tab : activeProject.features.find(feature => feature.tasks.includes(entry.source))?.tab).filter(tab => tab && tab !== activeTab) : []);
+    // The markers are SVG elements, which only know hidden as an attribute.
+    document.querySelector("#tabSwitcherButton .tab-clipboard-marker")?.toggleAttribute("hidden", !tabs.size);
+    tabSwitcher.querySelectorAll(".tab-entry").forEach(entry => {
+      entry.querySelector(".tab-clipboard-marker")?.toggleAttribute("hidden", !tabs.has(activeProject?.tabs[Number(/** @type {HTMLElement} */ (entry).dataset.tab)]));
+    });
   }
 
   /** @param {HTMLElement} element */
@@ -608,12 +641,17 @@ window.MDManager = window.MDManager || {};
     return true;
   }
 
-  /** @param {{x: number, y: number}} position */
+  /**
+   * File index for a pasted feature: directly before its visible right neighbor, otherwise directly after
+   * its visible left neighbor, so hidden features in between keep their order. Shown archived cards count
+   * as neighbors. Without visible features it goes to the end, before the backlog.
+   * @param {{x: number, y: number}} position
+   */
   function featureInsertionIndex(position) {
-    const features = [...document.querySelectorAll(viewSelectors.releases)];
-    if (!features.length) return 0;
+    const features = /** @type {HTMLElement[]} */ ([...document.querySelectorAll("#content > .release")]);
+    if (!features.length) return project ? app.domain.tabRange(project, activeTab).end : 0;
     const pointed = document.elementFromPoint(position.x, position.y)?.closest(".release");
-    const direct = pointed?.parentElement?.id === "content" && !pointed.classList.contains("archived") ? pointed : null;
+    const direct = pointed?.parentElement?.id === "content" ? pointed : null;
     const target = direct || features.reduce((nearest, feature) => {
       const rect = feature.getBoundingClientRect();
       const dx = Math.max(rect.left - position.x, 0, position.x - rect.right);
@@ -622,7 +660,9 @@ window.MDManager = window.MDManager || {};
       return distance < nearest.distance ? { feature, distance } : nearest;
     }, { feature: features[0], distance: Number.POSITIVE_INFINITY }).feature;
     const rect = target.getBoundingClientRect();
-    return Number(target.dataset.feature) + (position.x >= rect.left + rect.width / 2 ? 1 : 0);
+    if (position.x < rect.left + rect.width / 2) return Number(target.dataset.feature);
+    const next = features[features.indexOf(/** @type {HTMLElement} */ (target)) + 1];
+    return next ? Number(next.dataset.feature) : Number(target.dataset.feature) + 1;
   }
 
   /** @param {HTMLElement} featureElement @param {HTMLElement | null} beforeCard */
@@ -639,7 +679,7 @@ window.MDManager = window.MDManager || {};
 
   /** @param {{x: number, y: number}} position */
   function pasteAt(position) {
-    if (!project || !clipboard.length) return false;
+    if (!project || !clipboard.length || !canAddFeatures()) return false;
     const beforeViewState = captureViewState();
     const viewState = copyViewState(beforeViewState);
     if (clipboard[0].kind === "feature") {
@@ -656,8 +696,12 @@ window.MDManager = window.MDManager || {};
       const noteIndex = firstTargetNote ? [...document.querySelectorAll(viewSelectors.notes)].indexOf(firstTargetNote) : document.querySelectorAll(`${viewSelectors.releases} .feature-note`).length;
       viewState.featureNotes.splice(noteIndex, 0, ...entries.flatMap(entry => entry.noteExpanded));
       viewState.featureScrolls.splice(targetPosition, 0, ...entries.map(() => ({ left: 0, top: 0 })));
+      const tab = activeTab;
       const redo = () => {
-        entries.forEach((entry, offset) => app.domain.insertFeature(project, index + offset, entry.value));
+        entries.forEach((entry, offset) => {
+          entry.value.tab = tab;
+          app.domain.insertFeature(project, index + offset, entry.value);
+        });
         return true;
       };
       const undoAction = () => {
@@ -731,6 +775,7 @@ window.MDManager = window.MDManager || {};
       if (menu === except) return;
       const options = /** @type {HTMLElement} */ (menu.querySelector(".feature-options"));
       options.hidden = true;
+      options.classList.remove("is-moving");
       menu.querySelector(".feature-menu-button,.stats-menu-button")?.setAttribute("aria-expanded", "false");
     });
   }
@@ -1056,7 +1101,7 @@ window.MDManager = window.MDManager || {};
       return;
     }
     closeArchiveFeaturePopover();
-    const popover = app.render.archiveFeaturePopover(project, featureIndex);
+    const popover = app.render.archiveFeaturePopover(project, featureIndex, app.domain.canArchiveFeature(project.features[featureIndex]));
     if (!popover) return;
     archivePopoverAnchor = anchor;
     anchor.setAttribute("aria-expanded", "true");
@@ -1098,7 +1143,8 @@ window.MDManager = window.MDManager || {};
       archiveScrollTop: archiveContent?.scrollTop || 0,
       backlogScrollLeft: backlogContent?.scrollLeft || 0,
       backlogScrollTop: backlogContent?.scrollTop || 0,
-      focusSelector
+      focusSelector,
+      tab: activeTab
     };
   }
 
@@ -1248,10 +1294,6 @@ window.MDManager = window.MDManager || {};
       forceFallback: true,
       fallbackOnBody: true,
       /** @param {any} event */
-      onMove(event) {
-        return !event.related.classList.contains("archived");
-      },
-      /** @param {any} event */
       onStart(event) {
         clearFeatureHold();
         heldFeatureHeader = event.item.querySelector(".release-header");
@@ -1377,8 +1419,14 @@ window.MDManager = window.MDManager || {};
 
   }
 
-  /** @param {MDProject} nextProject @param {(action: MDUndoAction, options?: {render?: boolean}) => boolean} onChanged */
-  function setProject(nextProject, onChanged) {
+  /** Whether features can be added: a file with tabs needs a visible active tab. */
+  function canAddFeatures() {
+    return Boolean(project && (activeTab || !project.tabs.length));
+  }
+
+  /** @param {MDProject} nextProject @param {(action: MDUndoAction, options?: {render?: boolean}) => boolean} onChanged @param {MDTab | null} tab */
+  function setProject(nextProject, onChanged, tab) {
+    activeTab = tab;
     if (project !== nextProject) app.editor.close();
     invalidateStatistics();
     hoveredElement = null;
@@ -1389,8 +1437,16 @@ window.MDManager = window.MDManager || {};
     stopWorkspaceZoomAnchor();
     project = nextProject;
     changed = onChanged;
+    if (tabMenu.isOpen) {
+      if (nextProject.tabs.length) {
+        renderTabSwitcher();
+        fitTabSwitcher();
+      }
+      else tabMenu.close();
+    }
     connectSortable();
     placeClipboardIndicators();
+    markClipboardTabs();
   }
 
   /** @param {Event} event @returns {Element} */
@@ -1411,7 +1467,6 @@ window.MDManager = window.MDManager || {};
       return;
     }
     const pinned = Boolean(feature.isPinned);
-    const hadArchive = Boolean(activeProject.hasArchive);
     const featureElement = /** @type {HTMLElement | null} */ (document.querySelector(`${viewSelectors.releases}[data-feature="${featureIndex}"]`));
     const beforeViewState = captureViewState();
     const afterViewState = copyViewState(beforeViewState);
@@ -1430,7 +1485,7 @@ window.MDManager = window.MDManager || {};
       if (result) insertFeatureViewState(afterViewState, activeProject, feature, entries);
       return result;
     }, () => {
-      app.domain.restoreArchivedFeature(activeProject, feature, featureIndex, pinned, hadArchive);
+      app.domain.restoreArchivedFeature(activeProject, feature, pinned);
     }, beforeViewState, afterViewState, undefined, 1);
     if (archived) app.notifications.show("info", "Feature archived", [{ value: feature.title }, " archived."]);
   }
@@ -1504,7 +1559,23 @@ window.MDManager = window.MDManager || {};
       return;
     }
 
+    const moveTarget = /** @type {HTMLElement | null} */ (eventElement(event).closest("[data-move-tab]"));
+    if (moveTarget) {
+      event.stopPropagation();
+      closeFeatureMenus();
+      moveFeatureToTab(requiredClosest(moveTarget, ".release"), project.tabs[Number(moveTarget.dataset.moveTab)]);
+      return;
+    }
+
     const pendingFeatureAction = eventElement(event).closest("[data-feature-action]");
+    if (pendingFeatureAction?.dataset.featureAction === "move-menu") {
+      event.stopPropagation();
+      const options = requiredClosest(pendingFeatureAction, ".feature-options");
+      options.classList.add("is-moving");
+      // The menu shows while its heading has focus; the list replaces the focused entry, so focus moves into it.
+      /** @type {HTMLElement | null} */ (options.querySelector("[data-move-tab]"))?.focus({ preventScroll: true });
+      return;
+    }
     if (pendingFeatureAction) {
       event.stopPropagation();
       closeFeatureMenus();
@@ -1684,20 +1755,24 @@ window.MDManager = window.MDManager || {};
     }
   }
 
+  // Hovering one of these areas lets its cut title scroll.
+  const titleHeaders = ".card-header, .release-heading, .backlog-header, .archive-feature-toggle, .archive-feature-popover-header, .tab-entry";
+  const scrollingTitles = ".card-title, .release-title, .backlog-title, .archive-feature-title, .archive-popover-title, .tab-entry-title";
+
   /** @param {MouseEvent} event */
   function handleTitleEnter(event) {
-    const header = eventElement(event).closest(".card-header, .release-heading, .backlog-header, .archive-feature-toggle, .archive-feature-popover-header");
+    const header = eventElement(event).closest(titleHeaders);
     if (!header || header.contains(/** @type {Node | null} */ (event.relatedTarget))) return;
-    const title = header.querySelector(".card-title, .release-title, .backlog-title, .archive-feature-title, .archive-popover-title");
+    const title = header.querySelector(scrollingTitles);
     if (title?.classList.contains("is-editing")) return;
     if (title) app.layout.startTitleScroll(title);
   }
 
   /** @param {MouseEvent} event */
   function handleTitleLeave(event) {
-    const header = eventElement(event).closest(".card-header, .release-heading, .backlog-header, .archive-feature-toggle, .archive-feature-popover-header");
+    const header = eventElement(event).closest(titleHeaders);
     if (!header || header.contains(/** @type {Node | null} */ (event.relatedTarget))) return;
-    const title = header.querySelector(".card-title, .release-title, .backlog-title, .archive-feature-title, .archive-popover-title");
+    const title = header.querySelector(scrollingTitles);
     if (title?.classList.contains("is-editing")) return;
     if (title) app.layout.stopTitleScroll(title);
   }
@@ -1740,6 +1815,8 @@ window.MDManager = window.MDManager || {};
   const archive = document.getElementById("archive");
   archive.addEventListener("mouseover", handleTitleEnter);
   archive.addEventListener("mouseout", handleTitleLeave);
+  tabSwitcher.addEventListener("mouseover", handleTitleEnter);
+  tabSwitcher.addEventListener("mouseout", handleTitleLeave);
   archive.addEventListener("pointerover", moveArchiveObjectLabel);
   archive.addEventListener("pointerenter", () => archive.classList.remove("archive-pointer-outside"));
   archive.addEventListener("pointermove", event => {
@@ -1799,8 +1876,318 @@ window.MDManager = window.MDManager || {};
     scheduleArchivePopoverPosition();
   });
   document.getElementById("toggleBacklog").addEventListener("click", toggleBacklog);
-  document.getElementById("addFeature").addEventListener("click", () => {
+  /**
+   * A view state for showing another tab. The view, the backlog, and the statistics panel stay as they are;
+   * expansion and scroll positions are the ones the tab had when it was left, or start fresh.
+   * @param {MDTab | null} tab @returns {MDViewState}
+   */
+  function viewStateForTab(tab) {
+    const current = captureViewState();
+    const stored = tab ? tabViewStates.get(tab) : undefined;
+    const shared = { view: current.view, backlogOpen: current.backlogOpen, statsOpen: current.statsOpen, backlogScrollLeft: current.backlogScrollLeft, backlogScrollTop: current.backlogScrollTop, archiveOpenFeature: null, focusSelector: undefined, tab };
+    if (stored) return { ...copyViewState(stored), ...shared };
+    return { ...current, ...shared, tasks: [], featureNotes: [], featureScrolls: [], archivedTasks: [], archivedNotes: [], archivedScrolls: [], contentScrollLeft: 0, contentScrollTop: 0, archiveScrollLeft: 0, archiveScrollTop: 0 };
+  }
+
+  /** Keeps the view state of the tab on screen before another tab replaces it. @param {MDTab} tab */
+  function storeTabViewState(tab) {
+    tabViewStates.set(tab, captureViewState());
+  }
+
+  /** @param {HTMLElement} featureElement @param {MDTab | undefined} tab */
+  function moveFeatureToTab(featureElement, tab) {
+    if (!project || !tab) return;
+    const activeProject = project;
+    const featureIndex = Number(featureElement.dataset.feature);
+    const feature = activeProject.features[featureIndex];
+    const beforeViewState = captureViewState();
+    const afterViewState = copyViewState(beforeViewState);
+    removeFeatureViewState(afterViewState, featureElement);
+    /** @type {ReturnType<typeof app.domain.moveFeatureToTab>} */
+    let moved = null;
+    const done = perform("Feature moved to tab", () => {
+      moved = app.domain.moveFeatureToTab(activeProject, featureIndex, tab);
+      return Boolean(moved);
+    }, () => {
+      if (moved) app.domain.returnFeatureToTab(activeProject, moved);
+    }, beforeViewState, afterViewState);
+    if (!done) return;
+    // The target tab gained a card, so the positions it kept would no longer match.
+    tabViewStates.delete(tab);
+    app.notifications.show("info", "Feature moved", [{ value: feature.title }, " moved to ", { value: tab.title }, "."]);
+  }
+
+  /** @returns {MDTabEntry[]} */
+  function tabEntries() {
+    if (!project) return [];
+    const activeProject = project;
+    /** @type {MDTab[]} */
+    const visible = app.domain.visibleTabs(activeProject);
+    const todos = (/** @type {MDTask} */ task) => app.render.taskContent(task).todos;
+    return visible.map((tab, position) => {
+      const overview = app.status.overview(app.status.statistics(app.domain.workspaceFeatures(activeProject, true, tab), todos));
+      return { index: activeProject.tabs.indexOf(tab), title: tab.title, digit: position < 9 ? position + 1 : 0, active: tab === activeTab, segments: overview.entries, percentage: overview.todoPercentage };
+    });
+  }
+
+  function renderTabSwitcher() {
     if (!project) return;
+    tabSortable?.destroy();
+    app.render.tabSwitcher(tabEntries(), app.domain.canRemoveTab(project));
+    markClipboardTabs();
+    document.getElementById("tabSwitcherButton")?.setAttribute("aria-expanded", "true");
+    tabSortable = createSortable(/** @type {HTMLElement} */ (tabSwitcher.querySelector(".tab-switcher-list")), {
+      draggable: ".tab-entry",
+      filter: ".tab-entry-menu",
+      forceFallback: true,
+      onStart() { tabDragged = true; },
+      /** @param {any} event */
+      onEnd(event) {
+        if (!project || event.oldIndex === event.newIndex) return;
+        const fromIndex = Number(event.item.dataset.tab);
+        const next = event.item.nextElementSibling;
+        const previous = event.item.previousElementSibling;
+        // Hidden ignored tabs keep their order: the tab lands before its visible right neighbor.
+        const toIndex = sortable.dropIndex({ fromIndex, next: next ? Number(next.dataset.tab) : null, previous: previous ? Number(previous.dataset.tab) : null, fallback: fromIndex, sameList: true });
+        const activeProject = project;
+        const viewState = captureViewState();
+        perform("Tab moved", () => app.domain.moveTab(activeProject, fromIndex, toIndex), () => { app.domain.moveTab(activeProject, toIndex, fromIndex); }, viewState, copyViewState(viewState));
+      }
+    });
+  }
+
+  /**
+   * Sizes the open switcher to its longest full name within its CSS bounds, then cuts the names that are
+   * still too long. The width is fixed first, so cutting a name cannot shrink the switcher again; the
+   * extra pixel keeps a name that fits exactly from being cut by rounding.
+   */
+  function fitTabSwitcher() {
+    tabSwitcher.style.width = "";
+    tabSwitcher.style.width = `${Math.ceil(tabSwitcher.getBoundingClientRect().width) + 1}px`;
+    app.layout.fitTitles(tabSwitcher.querySelectorAll(".tab-entry-title"));
+  }
+
+  function openTabSwitcher() {
+    if (!project?.tabs.length) return;
+    closeViewMenu();
+    closeHelp();
+    closeSaveMenu();
+    addMenu.close();
+    renderTabSwitcher();
+    tabMenu.open();
+    fitTabSwitcher();
+    /** @type {HTMLElement | null} */ (tabSwitcher.querySelector(".tab-entry.is-active") || tabSwitcher.querySelector(".tab-entry"))?.focus({ preventScroll: true });
+  }
+
+  /** @param {HTMLElement | null} except */
+  function closeTabEntryMenus(except = null) {
+    tabSwitcher.querySelectorAll(".tab-entry-menu").forEach(menu => {
+      if (menu === except) return;
+      /** @type {HTMLElement} */ (menu.querySelector(".tab-entry-options")).hidden = true;
+      menu.querySelector(".tab-entry-menu-button")?.setAttribute("aria-expanded", "false");
+    });
+  }
+
+  /**
+   * Opens the tab dialog. `submit` returns a problem to show, or "" when the dialog may close.
+   * @param {{title: string, text?: string, first?: {label: string, value: string} | null, second?: {label: string, value: string} | null, confirm: string, submit: (first: string, second: string) => string}} options
+   */
+  function openTabDialog({ title, text = "", first = null, second = null, confirm, submit }) {
+    byId("tabDialogTitle").textContent = title;
+    byId("tabDialogText").textContent = text;
+    byId("tabDialogText").hidden = !text;
+    for (const [key, field] of /** @type {Array<["First" | "Second", {label: string, value: string} | null]>} */ ([["First", first], ["Second", second]])) {
+      byId(`tabDialog${key}Field`).hidden = !field;
+      byId(`tabDialog${key}Label`).textContent = field?.label || "";
+      /** @type {HTMLInputElement} */ (byId(`tabDialog${key}`)).value = field?.value || "";
+    }
+    byId("tabDialogError").hidden = true;
+    byId("tabDialogConfirm").textContent = confirm;
+    // Deleting is a warning; creating and renaming confirm in green.
+    byId("tabDialogConfirm").classList.toggle("dirty", confirm === "Delete");
+    byId("tabDialogConfirm").classList.toggle("tab-dialog-positive", confirm !== "Delete");
+    tabDialogSubmit = submit;
+    tabDialog.showModal();
+    const input = /** @type {HTMLInputElement} */ (byId("tabDialogFirst"));
+    if (first) input.select();
+    else byId("tabDialogConfirm").focus();
+  }
+
+  /** @param {string} name @param {MDTab | null} [except] @param {string} [other] */
+  function tabNameProblem(name, except = null, other) {
+    if (!project) return "";
+    const problem = app.domain.tabTitleProblem(project, name, except);
+    if (problem === "empty") return "Enter a name.";
+    if (problem === "duplicate") return `A tab named "${name.trim()}" already exists.`;
+    if (other !== undefined && name.trim() === other.trim()) return "Use two different names.";
+    return "";
+  }
+
+  function newTab() {
+    if (!project) return;
+    const activeProject = project;
+    // The first tab of a file with features but without tab headings names the existing features too.
+    const implicit = !activeProject.tabs.length && activeProject.features.some(feature => !feature.isBacklog);
+    openTabDialog({
+      title: "New tab",
+      first: { label: implicit ? "Name for the existing tab" : "Name for the new tab", value: "" },
+      second: implicit ? { label: "Name for the new tab", value: "" } : null,
+      confirm: "Create",
+      submit(firstName, secondName) {
+        if (project !== activeProject) return "";
+        const problem = implicit ? tabNameProblem(firstName) || tabNameProblem(secondName, null, firstName) : tabNameProblem(firstName);
+        if (problem) return problem;
+        /** @type {MDTab | null} */
+        const existing = implicit ? app.domain.createTab(firstName) : null;
+        /** @type {MDTab} */
+        const tab = app.domain.createTab(implicit ? secondName : firstName);
+        const created = perform("Tab created", () => {
+          if (existing) app.domain.startTabs(activeProject, existing);
+          return app.domain.addTab(activeProject, tab);
+        }, () => {
+          app.domain.removeTab(activeProject, tab);
+          if (existing) app.domain.endTabs(activeProject);
+        }, captureViewState(), viewStateForTab(tab));
+        if (created) app.notifications.show("info", "Tab created", [{ value: tab.title }, " created."]);
+        return "";
+      }
+    });
+  }
+
+  /** @param {MDTab} tab */
+  function renameTab(tab) {
+    if (!project) return;
+    const activeProject = project;
+    openTabDialog({
+      title: "Rename tab",
+      first: { label: "Name", value: tab.title },
+      confirm: "Rename",
+      submit(name) {
+        if (project !== activeProject) return "";
+        const problem = tabNameProblem(name, tab);
+        if (problem) return problem;
+        const previous = tab.title;
+        const viewState = captureViewState();
+        perform("Tab renamed", () => app.domain.renameTab(activeProject, tab, name), () => { app.domain.renameTab(activeProject, tab, previous); }, viewState, copyViewState(viewState));
+        return "";
+      }
+    });
+  }
+
+  /** @param {MDTab} tab */
+  function deleteTab(tab) {
+    if (!project || !app.domain.canRemoveTab(project)) return;
+    const activeProject = project;
+    const count = activeProject.features.filter(feature => !feature.isBacklog && feature.tab === tab).length;
+    const remove = () => {
+      if (project !== activeProject) return;
+      /** @type {MDTab[]} */
+      const visible = app.domain.visibleTabs(activeProject);
+      const position = visible.indexOf(tab);
+      const shown = tab === activeTab ? visible[position + 1] || visible[position - 1] || null : activeTab;
+      const viewState = captureViewState();
+      /** @type {ReturnType<typeof app.domain.removeTab>} */
+      let removed = null;
+      const deleted = perform("Tab deleted", () => {
+        removed = app.domain.removeTab(activeProject, tab);
+        return Boolean(removed);
+      }, () => {
+        if (removed) app.domain.restoreTab(activeProject, removed);
+      }, viewState, shown === activeTab ? copyViewState(viewState) : viewStateForTab(shown));
+      if (deleted) app.notifications.show("info", "Tab deleted", [{ value: tab.title }, " deleted."]);
+    };
+    if (!count) {
+      remove();
+      return;
+    }
+    openTabDialog({
+      title: "Delete tab",
+      text: `"${tab.title}" and its ${count === 1 ? "feature" : `${count} features`} will be deleted.`,
+      confirm: "Delete",
+      submit() {
+        remove();
+        return "";
+      }
+    });
+  }
+
+  document.getElementById("projectTitle").addEventListener("click", event => {
+    if (!eventElement(event).closest("#tabSwitcherButton")) return;
+    if (tabMenu.isOpen) tabMenu.close();
+    else openTabSwitcher();
+  });
+  tabSwitcher.addEventListener("pointerdown", () => { tabDragged = false; }, true);
+  tabSwitcher.addEventListener("click", event => {
+    if (!project || tabDragged) return;
+    const target = eventElement(event);
+    const entry = /** @type {HTMLElement | null} */ (target.closest(".tab-entry"));
+    const tab = entry ? project.tabs[Number(entry.dataset.tab)] : null;
+    const action = /** @type {HTMLElement | null} */ (target.closest("[data-tab-action]"));
+    const menuButton = target.closest(".tab-entry-menu-button");
+    if (menuButton) {
+      const menu = /** @type {HTMLElement} */ (menuButton.closest(".tab-entry-menu"));
+      const options = /** @type {HTMLElement} */ (menu.querySelector(".tab-entry-options"));
+      closeTabEntryMenus(menu);
+      options.hidden = !options.hidden;
+      menuButton.setAttribute("aria-expanded", String(!options.hidden));
+      return;
+    }
+    if (!tab) return;
+    if (action?.dataset.tabAction === "rename") {
+      tabMenu.close();
+      renameTab(tab);
+      return;
+    }
+    if (action?.dataset.tabAction === "delete") {
+      closeTabEntryMenus();
+      if (project.features.some(feature => !feature.isBacklog && feature.tab === tab)) tabMenu.close();
+      deleteTab(tab);
+      return;
+    }
+    if (target.closest(".tab-entry-menu")) return;
+    tabMenu.close();
+    if (tab !== activeTab) selectTab?.(tab);
+  });
+  tabSwitcher.addEventListener("keydown", event => {
+    const items = /** @type {HTMLElement[]} */ ([...tabSwitcher.querySelectorAll(".tab-entry")]);
+    const current = items.indexOf(/** @type {HTMLElement} */ (document.activeElement));
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      items[(current + step + items.length) % items.length]?.focus({ preventScroll: true });
+    } else if (event.key === "Enter" && current >= 0) {
+      event.preventDefault();
+      event.stopPropagation();
+      items[current].click();
+    }
+  });
+  tabDialog.addEventListener("submit", event => {
+    event.preventDefault();
+    const problem = tabDialogSubmit?.(/** @type {HTMLInputElement} */ (byId("tabDialogFirst")).value, /** @type {HTMLInputElement} */ (byId("tabDialogSecond")).value) || "";
+    byId("tabDialogError").textContent = problem;
+    byId("tabDialogError").hidden = !problem;
+    if (!problem) tabDialog.close();
+  });
+  tabDialog.addEventListener("input", () => { byId("tabDialogError").hidden = true; });
+  tabDialog.addEventListener("close", () => { tabDialogSubmit = null; });
+  byId("tabDialogCancel").addEventListener("click", () => tabDialog.close());
+  modal.closeOnBackdrop({ dialog: tabDialog, close: () => tabDialog.close() });
+
+  document.getElementById("addFeature").addEventListener("click", () => {
+    closeHelp();
+    closeSaveMenu();
+    closeViewMenu();
+    tabMenu.close();
+    /** @type {HTMLButtonElement} */ (byId("newFeature")).disabled = !canAddFeatures();
+    addMenu.toggle();
+  });
+  document.getElementById("newTab").addEventListener("click", () => {
+    addMenu.close();
+    newTab();
+  });
+  document.getElementById("newFeature").addEventListener("click", () => {
+    addMenu.close();
+    if (!project || !canAddFeatures()) return;
     const activeProject = project;
     const projectTitle = activeProject.title;
     const beforeViewState = captureViewState();
@@ -1809,9 +2196,8 @@ window.MDManager = window.MDManager || {};
       if (project !== activeProject) return;
       const metadata = app.markdown.composeFeatureMetadata(draft);
       const tasks = seed.tasks.map((/** @type {MDTask} */ task) => app.domain.copyTask(task));
-      const feature = { ...metadata, title: draft.title, tasks, isBacklog: false };
-      const boundaryIndex = activeProject.features.findIndex(item => item.isBacklog || item.isArchived);
-      const featureIndex = boundaryIndex < 0 ? activeProject.features.length : boundaryIndex;
+      const feature = { ...metadata, title: draft.title, tasks, isBacklog: false, tab: activeTab };
+      const featureIndex = app.domain.tabRange(activeProject, activeTab).end;
       const afterViewState = copyViewState(beforeViewState);
       const taskIndex = document.querySelectorAll(`${viewSelectors.releases} .card`).length;
       afterViewState.tasks.splice(taskIndex, 0, ...tasks.map(() => false));
@@ -1823,12 +2209,14 @@ window.MDManager = window.MDManager || {};
       if (added) requestAnimationFrame(() => {
         document.querySelector(`#content > .release[data-feature="${featureIndex}"]`)?.scrollIntoView({ behavior: reducedMotion.matches ? "auto" : "smooth", block: "nearest", inline: "nearest" });
       });
-      app.notifications.show("info", "Feature added", [{ value: draft.title }, " added to \"", { value: projectTitle }, "\"."]);
+      app.notifications.show("info", "Feature added", [{ value: draft.title }, " added to ", { value: projectTitle }, "."]);
     }, true);
   });
   document.getElementById("toggleViewMenu").addEventListener("click", () => {
     closeHelp();
     closeSaveMenu();
+    addMenu.close();
+    tabMenu.close();
     viewMenu.toggle();
   });
   document.getElementById("toggleSounds").addEventListener("click", event => {
@@ -1894,7 +2282,7 @@ window.MDManager = window.MDManager || {};
     if (event.key === "Tab" && !document.querySelector("dialog[open]")) event.preventDefault();
   });
   document.addEventListener("keydown", event => {
-    if (!document.body.classList.contains("archive-view-active") || document.querySelector("dialog[open]")) return;
+    if (!document.body.classList.contains("archive-view-active") || document.querySelector("dialog[open]") || tabSwitcher.contains(eventElement(event))) return;
     const key = event.key.toLowerCase();
     const applicationKey = ["tab", "enter", " ", "escape", "arrowup", "arrowdown", "arrowleft", "arrowright", "home", "end", "pageup", "pagedown"].includes(key);
     const shortcut = (event.ctrlKey || event.metaKey) && !event.altKey && ["s", "o", "c", "v", "z", "y"].includes(key);
@@ -1908,6 +2296,7 @@ window.MDManager = window.MDManager || {};
     target: document,
     // The statistics dialog blocks every shortcut and keeps the browser from acting on the application ones.
     guard(event) {
+      if (tabDialog.open) return false;
       if (!statisticsDialog.open) return true;
       if ((event.ctrlKey || event.metaKey) && !event.altKey && ["s", "o", "v", "z", "y"].includes(event.key.toLowerCase())) event.preventDefault();
       return false;
@@ -1919,6 +2308,8 @@ window.MDManager = window.MDManager || {};
   const noDialog = () => !document.querySelector("dialog[open]");
   const inWorkspace = () => noDialog() && !document.body.classList.contains("archive-view-active");
   shortcuts.bind("any+escape", () => {
+    addMenu.close();
+    tabMenu.close();
     closeArchiveFeaturePopover(true);
     closeFeatureMenus();
     closeViewMenu();
@@ -1940,6 +2331,12 @@ window.MDManager = window.MDManager || {};
   shortcuts.bind("shift?+p", () => { jumpToPinnedFeature(); }, { when: inWorkspace });
   shortcuts.bind("shift?+s", () => { toggleStats(); }, { when: inWorkspace });
   shortcuts.bind("shift?+f", () => { app.searchPalette?.open(); }, { when: noDialog });
+  for (let digit = 1; digit <= 9; digit++) {
+    shortcuts.bind(String(digit), () => {
+      const tab = project ? app.domain.visibleTabs(project)[digit - 1] : undefined;
+      if (tab) selectTab?.(tab);
+    }, { when: noDialog });
+  }
 
   document.getElementById("toggleMetadata").addEventListener("click", event => {
     const active = document.body.classList.toggle("show-metadata");
@@ -1955,25 +2352,16 @@ window.MDManager = window.MDManager || {};
     if (!project || !viewOptionsChanged) return;
     closeViewMenu();
     const viewState = captureViewState();
-    // Archived cards are added or removed before the regular features. Correcting the scroll offset
-    // by how far a regular feature moved keeps the regular features where the user is looking.
-    const anchor = /** @type {HTMLElement | null} */ (document.querySelector(viewSelectors.releases));
+    // Archived cards are added or removed between the regular features. Correcting the scroll offset
+    // by how far the first regular feature that starts in view moved keeps the regular features where
+    // the user is looking. A card cut off at the left edge only anchors when no card starts in view.
+    const visibleLeft = document.getElementById("content").getBoundingClientRect().left;
+    const releases = [...document.querySelectorAll(viewSelectors.releases)].map(release => ({ release: /** @type {HTMLElement} */ (release), rect: release.getBoundingClientRect() }));
+    const anchor = (releases.find(item => item.rect.left >= visibleLeft - 1) || releases.find(item => item.rect.right > visibleLeft))?.release;
     const anchorLeft = anchor ? anchor.offsetLeft : 0;
     viewOptionsChanged(changes, viewState);
     const moved = anchor ? /** @type {HTMLElement | null} */ (document.querySelector(`${viewSelectors.releases}[data-feature="${anchor.dataset.feature}"]`)) : null;
     if (moved) viewState.contentScrollLeft = Math.max(0, viewState.contentScrollLeft + moved.offsetLeft - anchorLeft);
-    // The divider marks that archived cards continue to the left. When the start of the regular
-    // features was in view, the divider would end up cut off at the edge, so the regular features
-    // move right by its width to show it completely. Further scrolled views stay untouched.
-    const divider = changes.showArchived ? /** @type {HTMLElement | null} */ (document.querySelector("#content > .archived-divider")) : null;
-    if (divider) {
-      const content = document.getElementById("content");
-      const style = getComputedStyle(content);
-      const dividerStyle = getComputedStyle(divider);
-      const dividerLeft = divider.getBoundingClientRect().left - content.getBoundingClientRect().left + content.scrollLeft - parseFloat(dividerStyle.marginLeft);
-      const regularStart = dividerLeft + parseFloat(dividerStyle.marginLeft) + divider.offsetWidth + parseFloat(dividerStyle.marginRight) + (parseFloat(style.columnGap) || 0);
-      if (viewState.contentScrollLeft <= regularStart + 1) viewState.contentScrollLeft = Math.max(0, dividerLeft - parseFloat(style.paddingLeft));
-    }
   }
 
   document.getElementById("toggleArchived").addEventListener("click", () => changeViewOptions({ showArchived: !archivedShown() }));
@@ -2026,7 +2414,7 @@ window.MDManager = window.MDManager || {};
     const target = eventElement(event);
     if (!target.closest(".feature-menu,.stats-menu")) closeFeatureMenus();
     if (!target.closest(".workspace-zoom")) closeWorkspaceZoom();
-    if (!target.closest(".release,.card,.archive-feature,.archive-feature-popover,.task-editor-dialog,.feature-editor-dialog,.statistics-dialog")) {
+    if (!target.closest(".release,.card,.archive-feature,.archive-feature-popover,.task-editor-dialog,.feature-editor-dialog,.statistics-dialog,.title-menu,.tab-dialog")) {
       hoveredElement = null;
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     }
@@ -2042,7 +2430,9 @@ window.MDManager = window.MDManager || {};
         const backlog = document.getElementById("backlog");
         if (backlog.hidden) toggleBacklog();
       },
-      reducedMotion: () => reducedMotion.matches
+      reducedMotion: () => reducedMotion.matches,
+      /** @param {MDTab | null} tab */
+      selectTab(tab) { if (tab !== activeTab) selectTab?.(tab); }
     },
     setProject,
     invalidateStatistics,
@@ -2062,6 +2452,10 @@ window.MDManager = window.MDManager || {};
     setFeatureWidthCommitted(callback) { featureWidthCommitted = callback; },
     /** @param {(changes: MDViewOptions, viewState: MDViewState) => void} callback */
     setViewOptionsChanged(callback) { viewOptionsChanged = callback; },
+    /** @param {(tab: MDTab | null) => void} callback */
+    setSelectTab(callback) { selectTab = callback; },
+    viewStateForTab,
+    storeTabViewState,
     /** @param {{save: () => Promise<void>, undo: () => void, redo: () => void, reloadExternal: () => Promise<boolean>, overwriteExternal: () => Promise<boolean>}} actions */
     setUndoSystemActions(actions) {
       save = actions.save;

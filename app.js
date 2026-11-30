@@ -99,6 +99,8 @@ window.MDManager = window.MDManager || {};
   let featureWidth = 380;
   /** @type {Required<MDViewOptions>} */
   let viewOptions = { showArchived: false, showDone: false };
+  /** The tab the Workspace shows; null without tab headings or without a visible tab. @type {MDTab | null} */
+  let activeTab = null;
   /** Shortest time the saving state shows, in milliseconds, so that quick write cycles do not flicker. */
   const savingMinimum = 600;
   /** Saves in flight that show the saving state. */
@@ -113,14 +115,37 @@ window.MDManager = window.MDManager || {};
     save: status => status === "conflict" ? "Conflict" : status === "unsaved" ? "Unsaved" : "Saved"
   };
 
+  /**
+   * The visible tab to show: the requested one, else one with the same title (after a reload), else the
+   * first visible tab.
+   * @param {MDTab | null | undefined} requested @returns {MDTab | null}
+   */
+  function resolvedTab(requested) {
+    if (!project) return null;
+    /** @type {MDTab[]} */
+    const visible = app.domain.visibleTabs(project);
+    return visible.find(tab => tab === requested) || visible.find(tab => tab.title === requested?.title) || visible[0] || null;
+  }
+
   /** @param {MDViewState} [viewState] */
   function render(viewState) {
     if (!project || !fileHandle) return;
-    app.render.project(project, viewState, fileHandle.name, featureWidth, viewOptions);
-    app.interactions.setProject(project, executeAction);
+    const shownTab = activeTab;
+    activeTab = resolvedTab(viewState && "tab" in viewState ? viewState.tab : activeTab);
+    // The screen still shows the previous tab; its expansion and scroll positions are kept for a return.
+    if (shownTab && shownTab !== activeTab && project.tabs.includes(shownTab)) app.interactions.storeTabViewState(shownTab);
+    // Rendering shows derived state only; the domain decides which features each part covers.
+    app.render.project(project, viewState, fileHandle.name, featureWidth, viewOptions, activeTab, {
+      workspace: app.domain.workspaceFeatures(project, viewOptions.showArchived, activeTab),
+      archive: app.domain.archiveTimelineFeatures(project, viewOptions.showDone, activeTab),
+      statistics: app.domain.workspaceFeatures(project, true, activeTab),
+      emptyBacklog: app.domain.emptyBacklog()
+    });
+    app.interactions.setProject(project, executeAction, activeTab);
     app.searchPalette.setProject(project);
     app.interactions.restoreViewState(viewState);
     updateUndoSystemControls();
+    if (shownTab !== activeTab && shownTab) rememberOpenedFile();
   }
 
   function currentMarkdown() {
@@ -168,7 +193,7 @@ window.MDManager = window.MDManager || {};
   function rememberOpenedFile() {
     if (!fileHandle || !project) return;
     const activeHandle = fileHandle;
-    app.files.remember(activeHandle, project.title, featureWidth, viewOptions).then((/** @type {MDRecentFile | undefined} */ record) => {
+    app.files.remember(activeHandle, project.title, featureWidth, { ...viewOptions, tab: activeTab?.title ?? "" }).then((/** @type {MDRecentFile | undefined} */ record) => {
       if (!record) return;
       recentFiles = recentFiles.filter(entry => entry.id !== record.id).concat(record).sort((left, right) => right.openedAt - left.openedAt).slice(0, app.files.recentLimit);
     }).catch((/** @type {Error} */ error) => {
@@ -275,6 +300,7 @@ window.MDManager = window.MDManager || {};
     const openedProject = app.markdown.parse(opened.markdown);
     fileHandle = opened.handle;
     project = openedProject;
+    activeTab = openedProject.tabs.find((/** @type {MDTab} */ tab) => tab.title === remembered?.tab) || null;
     serializedMarkdown = app.markdown.serialize(openedProject);
     undoSystem = history.create();
     startSession(opened.handle, { text: opened.markdown, stamp: opened.stamp || "" });
@@ -384,6 +410,13 @@ window.MDManager = window.MDManager || {};
   app.interactions.setFeatureWidthCommitted((/** @type {number} */ width) => {
     featureWidth = normalizedFeatureWidth(width);
     rememberOpenedFile();
+  });
+
+  // A tab switch keeps the view, the backlog, and the statistics panel; expansion and scroll start fresh.
+  app.interactions.setSelectTab((/** @type {MDTab | null} */ tab) => {
+    if (!project) return;
+    app.interactions.invalidateStatistics();
+    render(app.interactions.viewStateForTab(tab));
   });
 
   app.interactions.setViewOptionsChanged((/** @type {MDViewOptions} */ changes, /** @type {MDViewState} */ viewState) => {

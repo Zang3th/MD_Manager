@@ -1,22 +1,22 @@
 const { test, expect, appUrl, settleLayout } = require("./fixtures");
 
-const entry = (/** @type {string} */ title, /** @type {string[]} */ dates) => `## ${title}\n#Version\n- 1.2.3\n#Date\n${dates.map(date => `- ${date}`).join("\n")}\n### Done\n- [x] done`;
-const edges = `# Edges\n#Archive\n# Archive\n${[
+const entry = (/** @type {string} */ title, /** @type {string[]} */ dates) => `#Archived\n## ${title}\n#Version\n- 1.2.3\n#Date\n${dates.map(date => `- ${date}`).join("\n")}\n### Done\n- [x] done`;
+const edges = `# Edges\n${[
   entry("First range", ["2026-01-01 - 2026-01-02"]),
   entry("First point", ["01.01.26"]),
   entry("Last point", ["2026-12-31"]),
   entry("Last range", ["2026-12-30 - 2026-12-31"]),
   entry("Full range", ["2026-01-01 - 2026-12-31"])
 ].join("\n\n")}`;
-const large = (/** @type {number} */ count) => `# Rows\n#Archive\n# Archive\n${Array.from({ length: count }, (_, index) => entry(`Row ${String(index).padStart(3, "0")}`, [new Date(Date.UTC(2026, 0, index + 1)).toISOString().slice(0, 10)])).join("\n\n")}`;
-const geometrySource = `# Geometry\n#Archive\n# Archive\n${[
+const large = (/** @type {number} */ count) => `# Rows\n${Array.from({ length: count }, (_, index) => entry(`Row ${String(index).padStart(3, "0")}`, [new Date(Date.UTC(2026, 0, index + 1)).toISOString().slice(0, 10)])).join("\n\n")}`;
+const geometrySource = `# Geometry\n${[
   entry("Full range", ["2026-01-01 - 2026-12-31"]),
   entry("Mixed caps", ["2026-01-02 - 2026-01-03", "2026-07-01 - 2026-12-30"]),
   entry("Fractional caps", ["2026-02-03 - 2026-10-17"]),
   entry("Single day", ["2026-04-01"]),
   entry("Short pair", ["2026-01-01 - 2026-01-02"])
 ].join("\n\n")}`;
-const durationSource = `# Durations\n#Archive\n# Archive\n${[
+const durationSource = `# Durations\n${[
   entry("First full range", ["2026-01-01 - 2026-12-31"]),
   entry("Second paused range", ["2026-01-02 - 2026-01-03", "2026-07-01 - 2026-12-30"]),
   entry("Third regular range", ["2026-02-03 - 2026-10-17"]),
@@ -76,7 +76,7 @@ for (const ratio of [1, 2]) {
 
     test("stationary-pointer scrolling and resizing retain the hovered duration and clear departed periods", async ({ page }) => {
       await page.setViewportSize({ width: 1024, height: 600 });
-      await open(page, `# Scroll\n#Archive\n# Archive\n${Array.from({ length: 48 }, (_, index) => entry(`Range ${index}`, ["2026-01-01 - 2026-12-31"])).join("\n\n")}`);
+      await open(page, `# Scroll\n${Array.from({ length: 48 }, (_, index) => entry(`Range ${index}`, ["2026-01-01 - 2026-12-31"])).join("\n\n")}`);
       const content = page.locator(".archive-content");
       const marks = page.locator(".archive-active-segment");
       await marks.first().hover();
@@ -391,7 +391,7 @@ for (const theme of ["dark", "light"]) {
 }
 
 test("Archive collision hover names all dense dates and restores isolated marks after resize", async ({ page }) => {
-  await open(page, `# Dense\n#Archive\n# Archive\n${entry("Span", ["2020-01-01 - 2030-12-31"])}\n\n${entry("Dense", ["2026-01-01 - 2026-01-02", "2026-01-03 - 2026-01-04", "2026-01-05", "2026-01-06", "2026-01-07"])}\n${entry("Following", ["2026-01-01 - 2030-12-31"])}`);
+  await open(page, `# Dense\n${entry("Span", ["2020-01-01 - 2030-12-31"])}\n\n${entry("Dense", ["2026-01-01 - 2026-01-02", "2026-01-03 - 2026-01-04", "2026-01-05", "2026-01-06", "2026-01-07"])}\n${entry("Following", ["2026-01-01 - 2030-12-31"])}`);
   const group = page.locator(".archive-collision-group");
   await expect(group).toHaveCount(1);
   await expect(group.locator(".archive-mark-count")).toHaveText("5");
@@ -408,7 +408,7 @@ test("Archive collision hover names all dense dates and restores isolated marks 
   await label.hover();
   expect(await page.locator(".archive-content").evaluate(node => node.scrollWidth)).toBe(extent);
   await page.setViewportSize({ width: 800, height: 600 });
-  await open(page, `# Resize\n#Archive\n# Archive\n${entry("Span", ["2026-01-01 - 2026-12-31"])}\n${entry("Near", ["2026-01-10", "2026-01-14"])}`);
+  await open(page, `# Resize\n${entry("Span", ["2026-01-01 - 2026-12-31"])}\n${entry("Near", ["2026-01-10", "2026-01-14"])}`);
   await expect(page.locator(".archive-mark-count")).toHaveText("2");
   await page.setViewportSize({ width: 2560, height: 1440 });
   await expect(page.locator(".archive-mark-count")).toHaveCount(0);
@@ -527,7 +527,7 @@ test("Archive is mouse-operated, reports unarchiving and keeps Workspace shortcu
 
 test("Archive scrolling closes undated anchors and closes when no row can be visible", async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 600 });
-  await open(page, `# Undated\n#Archive\n# Archive\n${Array.from({ length: 96 }, (_, index) => entry(`Card ${String(index).padStart(3, "0")}`, ["TBD"])).join("\n\n")}`);
+  await open(page, `# Undated\n${Array.from({ length: 96 }, (_, index) => entry(`Card ${String(index).padStart(3, "0")}`, ["TBD"])).join("\n\n")}`);
   await page.locator(".archive-feature-toggle").first().click();
   await page.locator(".archive-content").evaluate(node => { node.scrollTop = 1000; });
   await settleLayout(page);
@@ -546,7 +546,7 @@ test("Archive scrolling closes undated anchors and closes when no row can be vis
 test("Archive popover titles use the existing single-line hover marquee", async ({ page }) => {
   const title = "An archived title with many words that continues well beyond the available heading width and remains one line";
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  await open(page, `# Titles\n#Archive\n# Archive\n${entry(title, ["2026-01-01"])}`);
+  await open(page, `# Titles\n${entry(title, ["2026-01-01"])}`);
   const rowTitle = page.locator(".archive-feature-title");
   await rowTitle.hover();
   await expect(rowTitle).toHaveClass(/title-scroll/);

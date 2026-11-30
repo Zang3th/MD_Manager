@@ -10,6 +10,7 @@ const PLATFORM_BASELINE_NAMES = [
   "start-dark.png",
   "statistics-light.png",
   "statistics-portrait-dark.png",
+  "tab-switcher-dark.png",
   "task-edit-dialog-dark.png",
   "workspace-pinned-backlog-dark.png",
   "workspace-pinned-backlog-light.png"
@@ -127,7 +128,7 @@ function checkHarness(root) {
   }
 
   const layout = source("data/parsing/Layout.md");
-  for (const marker of ["#Pin", "#Ignore", "#Backlog", "#Archive", "#Version", "#Date", "#Info", "#Warn"]) {
+  for (const marker of ["#Pinned", "#Ignored", "#Backlog", "#Archived", "#Version", "#Date", "#Info", "#Warn"]) {
     if (!new RegExp(`^${marker}$`, "m").test(layout)) report("data/parsing/Layout.md", "HARNESS-MARKDOWN-002", `golden file is missing required marker '${marker}'`);
   }
 

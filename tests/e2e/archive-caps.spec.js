@@ -1,7 +1,7 @@
 const { test, expect, appUrl } = require("./fixtures");
 
-const entry = (/** @type {string} */ title, /** @type {string} */ date) => `## ${title}\n#Version\n- 1.0.0\n#Date\n${date.split(" | ").map(range => `- ${range}`).join("\n")}\n### Done\n- [x] done`;
-const source = `# Caps\n#Archive\n# Archive\n${[
+const entry = (/** @type {string} */ title, /** @type {string} */ date) => `#Archived\n## ${title}\n#Version\n- 1.0.0\n#Date\n${date.split(" | ").map(range => `- ${range}`).join("\n")}\n### Done\n- [x] done`;
+const source = `# Caps\n${[
   entry("Long", "2026-01-03 - 2026-02-17"),
   entry("Middle", "2026-02-09 - 2026-03-04"),
   entry("Odd", "2026-03-11 - 2026-03-26"),
@@ -115,7 +115,7 @@ test("caps mark only lane ends, pause edges stay plain, and no range carries an 
 });
 
 test("over a multi-year span no range is drawn narrower than the single-day diamond", async ({ page }) => {
-  const years = `# Years\n#Archive\n# Archive\n${[
+  const years = `# Years\n${[
     entry("One day", "2021-03-01"),
     entry("Two days", "2022-06-01 - 2022-06-02"),
     entry("Five days", "2024-09-02 - 2024-09-06"),

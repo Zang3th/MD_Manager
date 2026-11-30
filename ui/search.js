@@ -97,6 +97,7 @@ window.MDManager = window.MDManager || {};
     if (item.state) parts.push(stateLabels[item.state]);
     parts.push(item.text);
     if (item.breadcrumb.length) parts.push(`in ${item.breadcrumb.join(", ")}`);
+    if (item.tab) parts.push(`tab ${item.tab}`);
     if (locationLabels[item.location]) parts.push(locationLabels[item.location]);
     return parts.join(", ");
   }
@@ -112,6 +113,7 @@ window.MDManager = window.MDManager || {};
         ${item.breadcrumb.length ? `<span class="search-breadcrumb">${escapeHtml(item.breadcrumb.join(" / "))}</span>` : ""}
       </span>
       <span class="search-badge" data-badge="${item.badge}">${badgeLabels[item.badge]}</span>
+      ${item.tab ? `<span class="search-pill search-tab-pill">${escapeHtml(item.tab)}</span>` : ""}
       ${location ? `<span class="search-pill" data-location="${item.location}">${location}</span>` : ""}
     </div>`;
   }
@@ -339,6 +341,9 @@ window.MDManager = window.MDManager || {};
     const item = result.item;
     close();
     const navigation = app.interactions.navigation;
+    // A hit in another tab is only rendered once that tab is active; the backlog belongs to every tab.
+    const feature = project?.features[item.featureIndex];
+    if (feature && !feature.isBacklog) navigation.selectTab(feature.tab || null);
     if (revealLocation(item) === "archive") navigation.setView("archive");
     else {
       navigation.setView("workspace");

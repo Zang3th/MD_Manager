@@ -10,6 +10,7 @@ window.MDManager = window.MDManager || {};
   const addIcon = '<svg class="ui-icon" aria-hidden="true" viewBox="0 0 32 32"><use href="#icon-plus"></use></svg>';
   const archiveIcon = '<svg class="ui-icon" aria-hidden="true" viewBox="0 0 32 32"><use href="#icon-archive"></use></svg>';
   const unarchiveIcon = '<svg class="ui-icon" aria-hidden="true" viewBox="0 0 32 32"><use href="#icon-undo"></use></svg>';
+  const moveIcon = '<svg class="ui-icon move-icon" aria-hidden="true" viewBox="0 0 32 32"><use href="#icon-chevron"></use></svg>';
   const dotsIcon = '<svg class="ui-icon" aria-hidden="true" viewBox="0 0 32 32"><use href="#icon-dots"></use></svg>';
   const expandIcon = '<svg class="ui-icon" aria-hidden="true" viewBox="0 0 32 32"><use href="#icon-expand"></use></svg>';
   const pinIcon = '<svg class="ui-icon" aria-hidden="true" viewBox="0 0 32 32"><use href="#icon-pin"></use></svg>';
@@ -17,6 +18,8 @@ window.MDManager = window.MDManager || {};
   let taskContentCache = new WeakMap();
   /** @type {MDStatisticsCounts | null} */
   let statisticsCounts = null;
+  /** Features the statistics cover, from the last render; targeted todo updates keep the same list. @type {MDFeature[]} */
+  let statisticsFeatures = [];
   /** @type {WeakMap<MDFeature, MDArchiveTimelineLane>} */
   let archiveLaneByFeature = new WeakMap();
 
@@ -150,7 +153,7 @@ window.MDManager = window.MDManager || {};
   // hiding them never shifts the indices recorded for the regular cards.
   const viewSelectors = {
     tasks: "#content > .release:not(.archived) .card, #backlog .card",
-    notes: "#content > .release:not(.archived) .feature-note, #backlog .feature-note",
+    notes: "#content > .release:not(.archived) .feature-note",
     releases: "#content > .release:not(.archived)",
     archivedTasks: "#content > .release.archived .card",
     archivedNotes: "#content > .release.archived .feature-note",
@@ -217,7 +220,7 @@ window.MDManager = window.MDManager || {};
     const visibleTasks = feature.tasks.filter(task => !task.ignored);
     const taskCount = visibleTasks.length;
     return `<header class="backlog-header"><div class="backlog-heading"><h2 class="backlog-title" data-full-title="${escapeHtml(feature.title)}"><span class="title-text">${escapeHtml(feature.title)}</span></h2><span class="backlog-count">${taskCount} ${taskCount === 1 ? "Task" : "Tasks"}</span></div><button class="backlog-close" type="button" aria-label="Close backlog" data-tooltip="Close backlog">${deleteIcon}</button></header>
-      <div class="backlog-content">${feature.notes.length ? `<div class="feature-notes task-notes">${notesMarkup(feature.notes, true)}</div>` : ""}
+      <div class="backlog-content">
         <div class="board">${visibleTasks.map(task => taskMarkup(task, feature.tasks.indexOf(task))).join("")}</div>
         <div class="add-task-footer"><button class="add-task-btn backlog-add-task action-btn" data-add-task type="button" aria-label="New task in ${escapeHtml(feature.title)}" data-tooltip="New task">${addIcon}</button></div>
       </div>`;
@@ -328,18 +331,17 @@ window.MDManager = window.MDManager || {};
       <aside class="archive-feature-popover" id="archiveFeaturePopover" role="dialog" aria-modal="false" tabindex="-1" hidden></aside>`;
   }
 
-  /** @param {MDProject} project @param {boolean} showDone */
-  function renderArchive(project, showDone) {
+  /** @param {MDProject} project @param {MDFeature[]} features */
+  function renderArchive(project, features) {
     const archive = document.getElementById("archive");
-    archive.innerHTML = archiveContents(project, app.domain.archiveTimelineFeatures(project, showDone));
-    archive.setAttribute("aria-label", project.archiveTitle || "Archive");
+    archive.innerHTML = archiveContents(project, features);
   }
 
-  /** @param {MDProject} project @param {number} featureIndex @returns {HTMLElement | null} */
-  function renderArchiveFeaturePopover(project, featureIndex) {
+  /** @param {MDProject} project @param {number} featureIndex @param {boolean} archivable whether a done feature can be archived @returns {HTMLElement | null} */
+  function renderArchiveFeaturePopover(project, featureIndex, archivable) {
     const feature = project.features[featureIndex];
     const popover = /** @type {HTMLElement | null} */ (document.getElementById("archiveFeaturePopover"));
-    if (!popover || !feature || !feature.isArchived && !app.domain.canArchiveFeature(feature)) return null;
+    if (!popover || !feature || !feature.isArchived && !archivable) return null;
     const version = archiveFeatureVersion(feature);
     const dates = archiveFeatureDates(feature);
     const visibleTasks = feature.tasks.filter(task => !task.ignored);
@@ -371,13 +373,12 @@ window.MDManager = window.MDManager || {};
     return app.status.progress(feature.tasks.filter(task => !task.ignored).flatMap(todos));
   }
 
-  /** @param {MDProject} project */
-  function statisticsMarkup(project) {
-    const counts = app.status.statistics(project.features, todos);
+  function statisticsMarkup() {
+    const counts = app.status.statistics(statisticsFeatures, todos);
     statisticsCounts = counts;
-    /** @param {string} label @param {{done: number, active: number, open: number, backlog: number, archive: number}} counts */
-    const row = (label, counts) => `<tr><th scope="row">${label}</th><td class="archive-stat">${counts.archive}</td><td class="done">${counts.done}</td><td class="active">${counts.active}</td><td class="open">${counts.open}</td><td class="backlog-stat">${counts.backlog}</td></tr>`;
-    const statisticsTable = `<table><thead><tr><th></th><th class="archive-stat" scope="col">Archive</th><th class="done" scope="col">Done</th><th class="active" scope="col">Active</th><th class="open" scope="col">Open</th><th class="backlog-stat" scope="col">Backlog</th></tr></thead><tbody>${row("Features", counts.features)}${row("Tasks", counts.tasks)}${row("Todos", counts.entries)}</tbody></table>`;
+    /** @param {string} label @param {MDStatusCounts} counts */
+    const row = (label, counts) => `<tr><th scope="row">${label}</th><td class="archive-stat">${counts.archive}</td><td class="done">${counts.done}</td><td class="active">${counts.active}</td><td class="open">${counts.open}</td></tr>`;
+    const statisticsTable = `<table><thead><tr><th></th><th class="archive-stat" scope="col">Archive</th><th class="done" scope="col">Done</th><th class="active" scope="col">Active</th><th class="open" scope="col">Open</th></tr></thead><tbody>${row("Features", counts.features)}${row("Tasks", counts.tasks)}${row("Todos", counts.entries)}</tbody></table>`;
     return `<div class="stats-header"><span class="stats-title">Statistics</span><div class="stats-menu"><button class="stats-menu-button" type="button" aria-label="Statistics actions" data-tooltip="Statistics actions" aria-expanded="false" aria-controls="statsOptions">${dotsIcon}</button><div class="feature-options" id="statsOptions" hidden><button class="feature-option" data-stats-action="expand" type="button" aria-label="Expand statistics" aria-haspopup="dialog" aria-controls="statisticsDialog">${expandIcon}<span>Expand</span></button><button class="feature-option" data-stats-action="close" type="button" aria-label="Close statistics">${deleteIcon}<span>Close</span></button></div></div></div>${statisticsTable}`;
   }
 
@@ -386,7 +387,7 @@ window.MDManager = window.MDManager || {};
     document.getElementById("statisticsProject").textContent = project.title;
     const overview = app.status.overview(/** @type {MDStatisticsCounts} */ (statisticsCounts));
     const { features, tasks, entries } = overview;
-    const states = /** @type {const} */ (["archive", "done", "active", "open", "backlog"]);
+    const states = /** @type {const} */ (["archive", "done", "active", "open"]);
     /** @param {number} count @param {string} word */
     const plural = (count, word) => `${count} ${count === 1 ? word : `${word}s`}`;
     /** @param {MDStatusSegments} segments @param {Array<"archive" | "done">} parts @param {number} total */
@@ -402,20 +403,20 @@ window.MDManager = window.MDManager || {};
     const span = minDays === null || maxDays === null ? note("No completed feature with valid dates") : minDays === maxDays ? note(`Every feature took ${plural(minDays, "day")}`) : `<span class="statistics-kpi-note statistics-duration-ends"><span>Shortest <b>${plural(minDays, "day")}</b></span><span>Longest <b>${plural(maxDays, "day")}</b></span></span>`;
     const kpis = `<div class="statistics-kpis">
       ${tile("Features completed", String(overview.completedFeatures), `/ ${features.total}`, `${meter(features, ["archive", "done"], features.total)}${note(`${features.archive} archived · ${features.done} done`)}`)}
-      ${tile("Todos done", String(overview.todoPercentage), "%", `${meter(entries, ["archive", "done"], overview.plannedTodos)}${note(`${overview.doneTodos} of ${overview.plannedTodos} · backlog excluded`)}`)}
+      ${tile("Todos done", String(overview.todoPercentage), "%", `${meter(entries, ["archive", "done"], overview.plannedTodos)}${note(`${overview.doneTodos} of ${overview.plannedTodos}`)}`)}
       ${tile("Average duration", meanDays === null ? "—" : String(meanDays), meanDays === null ? "" : meanDays === 1 ? "day" : "days", `${strip}${span}`)}
     </div>`;
-    /** @param {string} label @param {MDStatusSegments} segments @param {boolean} [hasBacklog] */
-    const row = (label, segments, hasBacklog = true) => {
+    /** @param {string} label @param {MDStatusSegments} segments */
+    const row = (label, segments) => {
       const parts = states.filter(state => segments[state] > 0).map(state => `<span class="statistics-segment" data-state="${state}" style="flex-basis:${segments[state] / segments.total * 100}%">${segments[state]}</span>`).join("");
-      const summary = states.filter(state => hasBacklog || state !== "backlog").map(state => `${segments[state]} ${state}`).join(", ");
+      const summary = states.map(state => `${segments[state]} ${state}`).join(", ");
       return `<span class="statistics-status-label">${label}</span><span class="statistics-bar" role="img" aria-label="${label}: ${summary}">${parts}</span><span class="statistics-status-total">${segments.total}</span>`;
     };
     const legend = `<ul class="statistics-legend" aria-hidden="true">${states.map(state => `<li data-state="${state}">${state[0].toUpperCase()}${state.slice(1)}</li>`).join("")}</ul>`;
     const excluded = data.excluded ? `<span class="statistics-excluded">${plural(data.excluded, "feature")} without valid dates</span>` : "";
     const empty = '<div class="statistics-chart-empty"><span>No duration data yet</span><p>Complete a feature with valid dates to see it here.</p></div>';
     document.getElementById("statisticsContent").innerHTML = `${kpis}
-      <section class="statistics-section statistics-status" aria-label="Status"><div class="statistics-section-heading">${legend}</div><div class="statistics-distribution">${row("Features", features, false)}${row("Tasks", tasks)}${row("Todos", entries)}</div></section>
+      <section class="statistics-section statistics-status" aria-label="Status"><div class="statistics-section-heading">${legend}</div><div class="statistics-distribution">${row("Features", features)}${row("Tasks", tasks)}${row("Todos", entries)}</div></section>
       <section class="statistics-section statistics-duration" aria-label="Feature duration">${excluded ? `<div class="statistics-section-heading">${excluded}</div>` : ""}
       <div class="statistics-chart-scroll"><div class="statistics-charts">
         <section class="statistics-chart statistics-scatter" aria-labelledby="scatterTitle"><header><h4 id="scatterTitle">Todos vs. recorded days</h4></header>${data.count ? '<div class="statistics-plot" data-chart="scatter"></div>' : empty}</section>
@@ -481,8 +482,9 @@ window.MDManager = window.MDManager || {};
     }
   }
 
-  /** @param {MDProject} project @param {MDViewState | undefined} viewState @param {string} fileName @param {number} [featureWidth] @param {MDViewOptions} [options] */
-  function render(project, viewState, fileName, featureWidth = 380, options = {}) {
+  /** @param {MDProject} project @param {MDViewState | undefined} viewState @param {string} fileName @param {number} featureWidth @param {MDViewOptions} options @param {MDTab | null} tab @param {MDRenderLists} lists */
+  function render(project, viewState, fileName, featureWidth, options, tab, lists) {
+    statisticsFeatures = lists.statistics;
     taskContentCache = new WeakMap();
     app.layout.reset();
     setFeatureWidth(featureWidth);
@@ -493,28 +495,35 @@ window.MDManager = window.MDManager || {};
     document.getElementById("addFeature").hidden = false;
     document.getElementById("appVersion").hidden = true;
     document.getElementById("watermark").hidden = true;
-    document.getElementById("projectTitle").textContent = project.title;
+    const title = document.getElementById("projectTitle");
+    title.classList.toggle("has-tab", Boolean(tab));
+    if (tab) title.innerHTML = `<button class="tab-switcher-button" id="tabSwitcherButton" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="tabSwitcher"><span class="project-title-name">${escapeHtml(project.title)}</span><span class="project-title-separator">/</span><span class="project-title-tab">${escapeHtml(tab.title)}</span><svg class="ui-icon tab-clipboard-marker" aria-hidden="true" viewBox="0 0 32 32" hidden><use href="#icon-clipboard"></use></svg><svg class="ui-icon tab-switcher-chevron" aria-hidden="true" viewBox="0 0 32 32"><use href="#icon-chevron"></use></svg></button>`;
+    else title.textContent = project.title;
     /** @type {MDFeature[]} */
-    const regularFeatures = app.domain.workspaceFeatures(project, Boolean(options.showArchived));
+    const regularFeatures = lists.workspace;
+    const moveTargets = project.tabs.filter(item => !item.ignored && item !== tab);
+    const moveMenu = moveTargets.length ? `<button class="feature-option action-btn" data-feature-action="move-menu" type="button" aria-label="Move feature to another tab">${moveIcon}<span>Move to tab</span></button><div class="feature-move-targets">${moveTargets.map(target => `<button class="feature-option action-btn" data-move-tab="${project.tabs.indexOf(target)}" type="button"><span>${escapeHtml(target.title)}</span></button>`).join("")}</div>` : "";
     const backlogFeature = project.features.find(feature => feature.isBacklog && !feature.ignored);
     const stats = document.getElementById("projectStats");
     stats.hidden = false;
-    stats.innerHTML = statisticsMarkup(project);
+    stats.innerHTML = statisticsMarkup();
     document.title = `${project.title} - ${fileName}`;
     const content = document.getElementById("content");
-    if (!regularFeatures.length) {
+    if (project.tabs.length && !tab) content.innerHTML = "";
+    else if (!regularFeatures.length && tab) content.innerHTML = '<div class="empty start-screen"><p class="recent-files-empty">This tab has no features.</p></div>';
+    else if (!regularFeatures.length) {
       content.innerHTML = '<div class="empty start-screen"><p class="recent-files-empty">No features found. At least one level <code>##</code> heading is required.</p></div>';
-    } else content.innerHTML = regularFeatures.map((feature, position) => {
+    } else content.innerHTML = regularFeatures.map(feature => {
       const featureIndex = project.features.indexOf(feature);
       const archived = Boolean(feature.isArchived);
-      const divider = archived && position < regularFeatures.length - 1 && !regularFeatures[position + 1].isArchived ? '<div class="archived-divider" aria-hidden="true"></div>' : "";
       const { complete, inProgress, percentage } = featureProgress(feature);
       const menuOptions = archived
         ? `<button class="feature-option action-btn" data-feature-action="unarchive" type="button" aria-label="Unarchive feature">${unarchiveIcon}<span>Unarchive</span></button>`
         : `<button class="feature-option action-btn" data-feature-action="archive" type="button" aria-label="Archive feature">${archiveIcon}<span>Archive</span></button>
           <button class="feature-option feature-delete action-btn" data-delete="feature" type="button" aria-label="Delete feature">${deleteIcon}<span>Delete</span></button>
           <button class="feature-option action-btn" data-edit="feature" type="button" aria-label="Edit feature">${editIcon}<span>Edit</span></button>
-          <button class="feature-option action-btn" data-feature-action="pin" type="button" aria-label="${feature.isPinned ? "Unpin" : "Pin"} feature">${pinIcon}<span>${feature.isPinned ? "Unpin" : "Pin"}</span></button>`;
+          <button class="feature-option action-btn" data-feature-action="pin" type="button" aria-label="${feature.isPinned ? "Unpin" : "Pin"} feature">${pinIcon}<span>${feature.isPinned ? "Unpin" : "Pin"}</span></button>
+          ${moveMenu}`;
       return `<section class="release${complete ? " complete" : ""}${inProgress ? " in-progress" : ""}${feature.isPinned ? " pinned" : ""}${archived ? " archived" : ""}" data-feature="${featureIndex}"${archived ? ' aria-roledescription="archived feature"' : ""}>
         ${archived ? '<span class="archived-watermark" aria-hidden="true"><span>Archived</span></span>' : ""}<header class="release-header"><div class="release-heading"><div class="feature-menu"><button class="feature-menu-button action-btn" type="button" aria-label="Feature actions" data-tooltip="Feature actions" aria-expanded="false" aria-controls="featureOptions${featureIndex}">${dotsIcon}</button><div class="feature-options" id="featureOptions${featureIndex}" hidden>
           ${menuOptions}
@@ -526,7 +535,7 @@ window.MDManager = window.MDManager || {};
           <div class="board">${feature.tasks.filter(task => !task.ignored).map(task => taskMarkup(task, feature.tasks.indexOf(task), archived)).join("")}</div>
           ${archived ? "" : `<div class="add-task-footer"><button class="add-task-btn action-btn" data-add-task type="button" aria-label="New task in ${escapeHtml(feature.title)}" data-tooltip="New task">${addIcon}</button></div>`}
         </div>
-      </section>${divider}`;
+      </section>`;
     }).join("");
     const archiveActive = viewState?.view === "archive";
     const showArchivedButton = document.getElementById("toggleArchived");
@@ -541,9 +550,9 @@ window.MDManager = window.MDManager || {};
     segmented.select({ buttons: [document.getElementById("showWorkspaceView"), document.getElementById("showArchiveView")], selected: archiveActive ? 1 : 0 });
     content.hidden = archiveActive;
     const archive = document.getElementById("archive");
-    renderArchive(project, Boolean(options.showDone));
+    renderArchive(project, lists.archive);
     archive.hidden = !archiveActive;
-    document.getElementById("addFeature").hidden = archiveActive;
+    document.getElementById("addFeature").hidden = archiveActive || Boolean(project.tabs.length && !tab);
     document.getElementById("toggleBacklog").hidden = archiveActive;
     document.getElementById("toggleMetadata").hidden = archiveActive;
     const statsButton = document.getElementById("toggleStats");
@@ -558,7 +567,7 @@ window.MDManager = window.MDManager || {};
     backlogButton.setAttribute("aria-pressed", String(backlogOpen));
     if (backlogFeature) backlog.dataset.feature = String(project.features.indexOf(backlogFeature));
     else backlog.removeAttribute("data-feature");
-    backlog.innerHTML = backlogContents(backlogFeature || app.domain.emptyBacklog());
+    backlog.innerHTML = backlogContents(backlogFeature || lists.emptyBacklog);
     backlog.hidden = archiveActive || !backlogOpen;
     restoreViewState(viewState);
     app.layout.equalizeReleaseHeaders();
@@ -593,7 +602,7 @@ window.MDManager = window.MDManager || {};
       release.classList.toggle("in-progress", featureState.inProgress);
       release.querySelector(".status-value").textContent = `${featureState.percentage}%`;
     }
-    document.getElementById("projectStats").innerHTML = statisticsMarkup(project);
+    document.getElementById("projectStats").innerHTML = statisticsMarkup();
 
     app.layout.statusChanged();
   }
@@ -648,7 +657,29 @@ window.MDManager = window.MDManager || {};
     button.dataset.tooltip = message;
   }
 
+  /**
+   * The entries of the tab switcher: digit, name, and progress of the todos.
+   * @param {MDTabEntry[]} entries @param {boolean} canRemove whether a tab can be deleted
+   */
+  function renderTabSwitcher(entries, canRemove) {
+    /** @type {Array<"archive" | "done" | "active" | "open">} */
+    const states = ["archive", "done", "active", "open"];
+    const items = entries.map(entry => {
+      const total = entry.segments.total;
+      const bar = states.map(state => `<i data-state="${state}" style="width:${total ? entry.segments[state] / total * 100 : 0}%"></i>`).join("");
+      return `<li class="tab-entry${entry.active ? " is-active" : ""}" data-tab="${entry.index}" role="option" aria-selected="${entry.active}" tabindex="-1"><span class="tab-entry-current" aria-hidden="true"></span>
+        <span class="tab-entry-digit" aria-hidden="true">${entry.digit || ""}</span>
+        <span class="tab-entry-name"><span class="tab-entry-title" data-full-title="${escapeHtml(entry.title)}"><span class="title-text">${escapeHtml(entry.title)}</span></span><svg class="ui-icon tab-clipboard-marker" aria-hidden="true" viewBox="0 0 32 32" hidden><use href="#icon-clipboard"></use></svg></span>
+        <span class="tab-entry-bar" aria-hidden="true">${bar}</span>
+        <span class="tab-entry-percent">${entry.percentage}%</span>
+        <div class="tab-entry-menu"><button class="tab-entry-menu-button" type="button" aria-label="Tab actions" aria-expanded="false">${dotsIcon}</button><div class="feature-options tab-entry-options" hidden><button class="feature-option" data-tab-action="rename" type="button">${editIcon}<span>Rename</span></button><button class="feature-option" data-tab-action="delete" type="button"${canRemove ? "" : " disabled"}>${deleteIcon}<span>Delete</span></button></div></div>
+      </li>`;
+    }).join("");
+    document.getElementById("tabSwitcher").innerHTML = `<ul class="tab-switcher-list" role="listbox" aria-label="Tabs">${items}</ul>`;
+  }
+
   app.render = {
+    tabSwitcher: renderTabSwitcher,
     project: render,
     archive: renderArchive,
     viewSelectors,

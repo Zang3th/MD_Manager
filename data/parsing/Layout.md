@@ -1,5 +1,56 @@
 # Lorem Ipsum Product Roadmap
 
+# Current Cycle
+
+#Archived
+## Archived Version Fixture
+
+#Version
+- 0.8.0
+
+#Info
+- Archived by semantic version metadata.
+
+### Version archive task
+
+#### Archived checklist
+- [x] ~Complete the version-based archive fixture~
+
+#Archived
+## Archived Date Fixture
+
+#Date
+- 2025-10-01 - 2025-10-31
+
+#Warn
+This archived card verifies date-based ordering and retained warnings.
+
+### Date archive task
+
+#Info
+- The complete task body remains available in Markdown.
+
+#### Archived validation
+- [x] ~Complete the date-based archive fixture~
+
+#Archived
+#Ignored
+## Archived Ignored Fixture
+
+#Date
+- 2025-11-01 - 2025-11-30
+
+#Info
+- This completed archived feature remains canonical while hidden from the application.
+
+### Ignored archive task
+
+#Warn
+- Hidden archive content must survive parsing and serialization unchanged.
+
+#### Archived preservation
+- [x] ~Preserve the ignored archived feature and its task~
+
 ## Foundation Complete
 
 #Version
@@ -45,7 +96,7 @@ Ut enim ad minim veniam.
 - [x] ~Verify version `1.0.0`~
 - [x] ~Archive the signed lorem report~
 
-#Pin
+#Pinned
 ## Editor Experience
 
 #Version
@@ -89,7 +140,7 @@ Excepteur sint occaecat cupidatat non proident.
 - [ ] Continue a todo after pressing Enter
 - [ ] End an empty todo without retaining its marker
 
-#Ignore
+#Ignored
 ### Internal migration fixture
 
 This task is preserved in Markdown but hidden from the application.
@@ -102,6 +153,16 @@ Sunt in culpa qui officia deserunt mollit anim id est laborum.
 - [ ] Traverse every control with the keyboard
 - [ ] Verify visible focus and accessible names
 - [ ] Check equivalent behavior on Windows, Linux, and macOS
+
+#Archived
+## Archived Metadata-free Fixture
+
+### Metadata-free archive task
+
+This complete card has no sortable version or date metadata.
+
+#### Archived fallback
+- [x] ~Place metadata-free archive cards last~
 
 ## Release Validation
 
@@ -142,7 +203,7 @@ Use this task as the visible lorem ipsum example for note-only content.
 
 ### Empty state fixture
 
-#Ignore
+#Ignored
 ## Hidden Feature Fixture
 
 This complete feature is retained in Markdown but hidden from the application.
@@ -154,11 +215,30 @@ This complete feature is retained in Markdown but hidden from the application.
 
 ## Empty Feature Fixture
 
+# Next Cycle
+
+## Planned Follow-up
+
+#Version
+- 2.0.0
+
+### Follow-up task
+
+- [ ] Plan the next lorem ipsum cycle
+
+#Ignored
+# Hidden Experiments
+
+## Experimental Prototype
+
+### Prototype task
+
+- [ ] Hidden prototype step
+
+# Empty Cycle
+
 #Backlog
 ## Backlog
-
-#Info
-- Deferred lorem ipsum work is intentionally excluded from regular progress.
 
 ### Research archive
 
@@ -177,61 +257,3 @@ Neque porro quisquam est qui dolorem ipsum quia dolor sit amet.
 - [ ] Remove only explicitly approved files
 
 ### Empty backlog entry
-
-#Archive
-# Archive
-
-## Archived Version Fixture
-
-#Version
-- 0.8.0
-
-#Info
-- Archived by semantic version metadata.
-
-### Version archive task
-
-#### Archived checklist
-- [x] ~Complete the version-based archive fixture~
-
-## Archived Date Fixture
-
-#Date
-- 2025-10-01 - 2025-10-31
-
-#Warn
-This archived card verifies date-based ordering and retained warnings.
-
-### Date archive task
-
-#Info
-- The complete task body remains available in Markdown.
-
-#### Archived validation
-- [x] ~Complete the date-based archive fixture~
-
-#Ignore
-## Archived Ignored Fixture
-
-#Date
-- 2025-11-01 - 2025-11-30
-
-#Info
-- This completed archived feature remains canonical while hidden from the application.
-
-### Ignored archive task
-
-#Warn
-- Hidden archive content must survive parsing and serialization unchanged.
-
-#### Archived preservation
-- [x] ~Preserve the ignored archived feature and its task~
-
-## Archived Metadata-free Fixture
-
-### Metadata-free archive task
-
-This complete card has no sortable version or date metadata.
-
-#### Archived fallback
-- [x] ~Place metadata-free archive cards last~

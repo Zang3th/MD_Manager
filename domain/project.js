@@ -79,23 +79,40 @@ window.MDManager = window.MDManager || {};
     return a.value - b.value;
   }
 
-  /** @param {MDProject} project @param {boolean} showArchived */
-  function workspaceFeatures(project, showArchived) {
-    const regular = project.features.filter(feature => !feature.isBacklog && !feature.isArchived && !feature.ignored);
-    if (!showArchived) return regular;
-    return [...project.features.filter(feature => feature.isArchived && !feature.ignored).sort(compareArchivedFeatures), ...regular];
+  /** Whether a feature belongs to a tab; null is the implicit tab of a file without tab headings. @param {MDFeature} feature @param {MDTab | null} tab */
+  function inTab(feature, tab) {
+    return !feature.isBacklog && (feature.tab || null) === tab;
   }
 
-  /** @param {MDProject} project @param {boolean} showDone */
-  function archiveTimelineFeatures(project, showDone) {
-    return project.features.filter(feature => !feature.ignored && (feature.isArchived || showDone && canArchiveFeature(feature)));
+  /** Workspace features of a tab in file order; archived features stay at their position when shown. @param {MDProject} project @param {boolean} showArchived @param {MDTab | null} [tab] */
+  function workspaceFeatures(project, showArchived, tab = null) {
+    return project.features.filter(feature => inTab(feature, tab) && !feature.ignored && (showArchived || !feature.isArchived));
   }
 
-  /** @param {MDProject} project */
-  function sortArchivedFeatures(project) {
-    const archived = project.features.filter(feature => feature.isArchived).sort(compareArchivedFeatures);
-    const ordered = [...project.features.filter(feature => !feature.isBacklog && !feature.isArchived), ...project.features.filter(feature => feature.isBacklog), ...archived];
-    project.features.splice(0, project.features.length, ...ordered);
+  /** Done features of a tab in file order, then its archived features sorted for display only. @param {MDProject} project @param {boolean} showDone @param {MDTab | null} [tab] */
+  function archiveTimelineFeatures(project, showDone, tab = null) {
+    const features = project.features.filter(feature => inTab(feature, tab) && !feature.ignored);
+    const done = showDone ? features.filter(canArchiveFeature) : [];
+    return [...done, ...features.filter(feature => feature.isArchived).sort(compareArchivedFeatures)];
+  }
+
+  /**
+   * File range of a tab's features: features are grouped by tab in tab order, so an empty tab starts
+   * where the features of the tabs before it end. The implicit tab ends at the backlog.
+   * @param {MDProject} project @param {MDTab | null} tab @returns {{start: number, end: number}}
+   */
+  function tabRange(project, tab) {
+    const order = tab ? project.tabs.indexOf(tab) : -1;
+    let start = 0;
+    if (tab) while (start < project.features.length && !project.features[start].isBacklog && project.tabs.indexOf(/** @type {MDTab} */ (project.features[start].tab)) < order) start++;
+    let end = start;
+    while (end < project.features.length && inTab(project.features[end], tab)) end++;
+    return { start, end };
+  }
+
+  /** Tabs that are not ignored, in file order. @param {MDProject} project */
+  function visibleTabs(project) {
+    return project.tabs.filter(tab => !tab.ignored);
   }
 
   /** @param {string} value @returns {MDArchiveDate | null} */
@@ -128,55 +145,6 @@ window.MDManager = window.MDManager || {};
       activity.push({ startDay: from.time / dayMs, endExclusive: to.time / dayMs + 1 });
     }
     return mergedActivity(activity).reduce((total, range) => total + range.endExclusive - range.startDay, 0);
-  }
-
-  /** @param {string} value @returns {number[]} */
-  function versionParts(value) {
-    const match = value.trim().match(/^v?(\d+(?:\.\d+)*)(?:[-+].*)?$/i);
-    return match ? match[1].split(".").map(Number) : [];
-  }
-
-  /** @param {number[]} a @param {number[]} b */
-  function compareVersionParts(a, b) {
-    const length = Math.max(a.length, b.length);
-    for (let index = 0; index < length; index++) {
-      const difference = (a[index] || 0) - (b[index] || 0);
-      if (difference) return difference;
-    }
-    return 0;
-  }
-
-  /** @param {MDFeature} feature */
-  function earliestFeatureDate(feature) {
-    /** @type {ReturnType<typeof parsedArchiveDate>} */
-    let earliest = null;
-    for (const range of feature.dates || []) {
-      const date = parsedArchiveDate(range.from);
-      if (date && (!earliest || date.time < earliest.time)) earliest = date;
-    }
-    return earliest;
-  }
-
-  /** @param {MDProject} project @param {MDFeature} feature */
-  function unarchiveInsertionIndex(project, feature) {
-    const workspace = project.features.map((item, index) => ({ feature: item, index })).filter(item => !item.feature.isBacklog && !item.feature.isArchived);
-    const date = earliestFeatureDate(feature);
-    if (date) {
-      const dated = workspace.map(item => ({ ...item, date: earliestFeatureDate(item.feature) })).filter(item => item.date);
-      if (dated.length) {
-        const later = dated.find(item => /** @type {NonNullable<typeof item.date>} */ (item.date).time > date.time);
-        return later ? later.index : /** @type {typeof dated[number]} */ (dated.at(-1)).index + 1;
-      }
-    }
-    const version = versionParts(feature.version || "");
-    if (version.length) {
-      const versioned = workspace.map(item => ({ ...item, version: versionParts(item.feature.version || "") })).filter(item => item.version.length);
-      if (versioned.length) {
-        const later = versioned.find(item => compareVersionParts(item.version, version) > 0);
-        return later ? later.index : /** @type {typeof versioned[number]} */ (versioned.at(-1)).index + 1;
-      }
-    }
-    return 0;
   }
 
   /** The Archive writes DD.MM.YY, so a daily ruler fits a label on every line. @param {number} day */
@@ -472,15 +440,24 @@ window.MDManager = window.MDManager || {};
     };
   }
 
-  /** @param {MDProject} project */
-  function featureBoundary(project) {
-    const boundary = project.features.findIndex(item => item.isBacklog || item.isArchived);
-    return boundary < 0 ? project.features.length : boundary;
-  }
-
   /** @returns {MDFeature} */
   function emptyBacklog() {
     return { title: "Backlog", headerLines: [], version: "", dates: [], notes: [], tasks: [], isBacklog: true, isArchived: false, isPinned: false, ignored: false };
+  }
+
+  /** Whether a name can be used for a tab; ignored tabs count. @param {MDProject} project @param {string} title @param {MDTab | null} [except] @returns {"" | "empty" | "duplicate"} */
+  function tabTitleProblem(project, title, except = null) {
+    const name = title.trim();
+    if (!name) return "empty";
+    return project.tabs.some(tab => tab !== except && tab.title === name) ? "duplicate" : "";
+  }
+
+  /** Features follow their tabs in tab order; the backlog stays last. @param {MDProject} project */
+  function regroupFeatures(project) {
+    const order = new Map(project.tabs.map((tab, index) => [tab, index]));
+    /** @param {MDFeature} feature */
+    const rank = feature => feature.isBacklog ? Number.POSITIVE_INFINITY : order.get(/** @type {MDTab} */ (feature.tab)) ?? -1;
+    project.features.sort((left, right) => rank(left) - rank(right));
   }
 
   app.archive = { timeline: archiveTimeline, displayDate: archiveDisplayDate, dayLabel: archiveDayLabel, recordedDays: recordedFeatureDays };
@@ -489,6 +466,90 @@ window.MDManager = window.MDManager || {};
     canArchiveFeature,
     workspaceFeatures,
     archiveTimelineFeatures,
+    tabRange,
+    visibleTabs,
+    tabTitleProblem,
+    /**
+     * Moves a regular feature to the end of another tab. A pin is dropped when that tab already has one;
+     * the result is what returnFeatureToTab needs.
+     * @param {MDProject} project @param {number} fromIndex @param {MDTab} tab
+     */
+    moveFeatureToTab(project, fromIndex, tab) {
+      const feature = project.features[fromIndex];
+      if (!feature || feature.isBacklog || feature.isArchived || !project.tabs.includes(tab) || feature.tab === tab) return null;
+      const from = { tab: feature.tab || null, index: fromIndex, pinned: Boolean(feature.isPinned) };
+      project.features.splice(fromIndex, 1);
+      if (project.features.some(item => item.isPinned && inTab(item, tab))) feature.isPinned = false;
+      const index = tabRange(project, tab).end;
+      feature.tab = tab;
+      project.features.splice(index, 0, feature);
+      return { feature, from, index };
+    },
+    /** Undoes moveFeatureToTab. @param {MDProject} project @param {{feature: MDFeature, from: {tab: MDTab | null, index: number, pinned: boolean}, index: number}} moved */
+    returnFeatureToTab(project, moved) {
+      if (project.features[moved.index] !== moved.feature) return false;
+      project.features.splice(moved.index, 1);
+      moved.feature.tab = moved.from.tab;
+      moved.feature.isPinned = moved.from.pinned;
+      project.features.splice(moved.from.index, 0, moved.feature);
+      return true;
+    },
+    /** A visible tab must remain, or the file could no longer be worked on. @param {MDProject} project */
+    canRemoveTab(project) {
+      return visibleTabs(project).length > 1;
+    },
+    /** @param {string} title @returns {MDTab} */
+    createTab(title) {
+      return { title: title.trim(), ignored: false };
+    },
+    /** Appends a tab after the last one. @param {MDProject} project @param {MDTab} tab */
+    addTab(project, tab) {
+      if (project.tabs.includes(tab)) return false;
+      project.tabs.push(tab);
+      return true;
+    },
+    /** Names the implicit tab of a file without tab headings; every feature moves into it. @param {MDProject} project @param {MDTab} tab */
+    startTabs(project, tab) {
+      if (project.tabs.length) return false;
+      project.tabs.push(tab);
+      for (const feature of project.features) if (!feature.isBacklog) feature.tab = tab;
+      return true;
+    },
+    /** Reverts startTabs: the only tab becomes the implicit tab again. @param {MDProject} project */
+    endTabs(project) {
+      if (project.tabs.length !== 1) return false;
+      for (const feature of project.features) if (!feature.isBacklog) feature.tab = null;
+      project.tabs.splice(0, 1);
+      return true;
+    },
+    /** @param {MDProject} project @param {MDTab} tab @param {string} title */
+    renameTab(project, tab, title) {
+      const name = title.trim();
+      if (!project.tabs.includes(tab) || tab.title === name) return false;
+      tab.title = name;
+      return true;
+    },
+    /** Reorders tabs; their features follow in file order. @param {MDProject} project @param {number} fromIndex @param {number} toIndex */
+    moveTab(project, fromIndex, toIndex) {
+      if (!moveItem(project.tabs, fromIndex, toIndex)) return false;
+      regroupFeatures(project);
+      return true;
+    },
+    /** Removes a tab with its features and returns what restoreTab needs. @param {MDProject} project @param {MDTab} tab */
+    removeTab(project, tab) {
+      const index = project.tabs.indexOf(tab);
+      if (index < 0) return null;
+      const features = project.features.map((feature, featureIndex) => ({ feature, index: featureIndex })).filter(item => !item.feature.isBacklog && item.feature.tab === tab);
+      for (let position = features.length - 1; position >= 0; position -= 1) project.features.splice(features[position].index, 1);
+      project.tabs.splice(index, 1);
+      return { tab, index, features };
+    },
+    /** @param {MDProject} project @param {{tab: MDTab, index: number, features: Array<{feature: MDFeature, index: number}>}} removed */
+    restoreTab(project, removed) {
+      project.tabs.splice(removed.index, 0, removed.tab);
+      for (const item of removed.features) project.features.splice(item.index, 0, item.feature);
+      return true;
+    },
     copyTask,
     /** @param {MDFeature} feature @returns {MDFeature} */
     copyFeature(feature) {
@@ -503,10 +564,10 @@ window.MDManager = window.MDManager || {};
         isPinned: false
       };
     },
-    /** @param {MDProject} project @param {number} index @param {MDFeature} feature */
+    /** Inserts a feature inside its tab, before the backlog. @param {MDProject} project @param {number} index @param {MDFeature} feature */
     insertFeature(project, index, feature) {
-      const boundary = featureBoundary(project);
-      project.features.splice(Math.max(0, Math.min(index, boundary)), 0, feature);
+      const range = tabRange(project, feature.tab || null);
+      project.features.splice(Math.max(range.start, Math.min(index, range.end)), 0, feature);
       return true;
     },
     /** @param {MDProject} project @param {number} featureIndex @param {number} index @param {MDTask} task */
@@ -537,9 +598,10 @@ window.MDManager = window.MDManager || {};
     },
     /** @param {MDProject} project @param {number} fromIndex @param {number} toIndex */
     moveFeature(project, fromIndex, toIndex) {
-      if (project.features[fromIndex]?.isBacklog || project.features[fromIndex]?.isArchived) return false;
-      const boundary = featureBoundary(project);
-      return moveItem(project.features, fromIndex, Math.min(toIndex, boundary - 1));
+      const feature = project.features[fromIndex];
+      if (!feature || feature.isBacklog || feature.isArchived) return false;
+      const range = tabRange(project, feature.tab || null);
+      return moveItem(project.features, fromIndex, Math.max(range.start, Math.min(toIndex, range.end - 1)));
     },
     /** @param {MDProject} project @param {number} featureIndex */
     archiveFeature(project, featureIndex) {
@@ -547,37 +609,28 @@ window.MDManager = window.MDManager || {};
       if (!canArchiveFeature(feature)) return false;
       feature.isArchived = true;
       feature.isPinned = false;
-      project.hasArchive = true;
-      project.archiveTitle ||= "Archive";
-      sortArchivedFeatures(project);
       return true;
     },
     /** @param {MDProject} project @param {number} featureIndex */
     unarchiveFeature(project, featureIndex) {
       const feature = project.features[featureIndex];
       if (!feature?.isArchived) return false;
-      const toIndex = unarchiveInsertionIndex(project, feature);
-      project.features.splice(featureIndex, 1);
       feature.isArchived = false;
-      project.features.splice(Math.max(0, Math.min(toIndex, featureBoundary(project))), 0, feature);
       return true;
     },
-    /** @param {MDProject} project @param {MDFeature} feature @param {number} featureIndex @param {boolean} pinned @param {boolean} hadArchive */
-    restoreArchivedFeature(project, feature, featureIndex, pinned, hadArchive) {
-      const archivedIndex = project.features.indexOf(feature);
-      if (archivedIndex < 0 || !feature.isArchived) return false;
-      project.features.splice(archivedIndex, 1);
+    /** Undoes an archive, including the pin it removed. @param {MDProject} project @param {MDFeature} feature @param {boolean} pinned */
+    restoreArchivedFeature(project, feature, pinned) {
+      if (!project.features.includes(feature) || !feature.isArchived) return false;
       feature.isArchived = false;
       feature.isPinned = pinned;
-      project.features.splice(Math.max(0, Math.min(featureIndex, featureBoundary(project))), 0, feature);
-      project.hasArchive = hadArchive;
       return true;
     },
     /** @param {MDProject} project @param {number} featureIndex @param {boolean} pinned */
     setFeaturePinned(project, featureIndex, pinned) {
       const feature = project.features[featureIndex];
-      if (!feature || feature.isBacklog || feature.isArchived || Boolean(feature.isPinned) === pinned && (!pinned || project.features.filter(item => item.isPinned).length === 1)) return false;
-      if (pinned) project.features.forEach(item => { item.isPinned = item === feature; });
+      const sameTab = project.features.filter(item => inTab(item, feature?.tab || null));
+      if (!feature || feature.isBacklog || feature.isArchived || Boolean(feature.isPinned) === pinned && (!pinned || sameTab.filter(item => item.isPinned).length === 1)) return false;
+      if (pinned) sameTab.forEach(item => { item.isPinned = item === feature; });
       else feature.isPinned = false;
       return true;
     },
@@ -593,10 +646,8 @@ window.MDManager = window.MDManager || {};
     emptyBacklog,
     /** @param {MDProject} project @returns {number} */
     createBacklog(project) {
-      const archived = project.features.findIndex(item => item.isArchived);
-      const index = archived < 0 ? project.features.length : archived;
-      project.features.splice(index, 0, emptyBacklog());
-      return index;
+      project.features.push(emptyBacklog());
+      return project.features.length - 1;
     },
     /** @param {MDProject} project @param {number} featureIndex */
     deleteFeature(project, featureIndex) {

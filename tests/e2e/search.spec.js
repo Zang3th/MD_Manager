@@ -14,7 +14,7 @@ async function openFixture(page, markdown) {
     window.MDManager.files.save = async () => {};
   }, markdown);
   await page.getByRole("button", { name: "Open File", exact: true }).click();
-  await expect(page.locator("#projectTitle")).toHaveText(markdown.match(/^#\s+(.+)$/m)?.[1] || "");
+  await expect(page.locator("#projectTitle")).toContainText(markdown.match(/^#\s+(.+)$/m)?.[1] || "");
 }
 
 /** @param {import("@playwright/test").Page} page */
@@ -108,7 +108,8 @@ test("the refined result hierarchy and keyboard legend stay application-native",
   await expect(first.locator(":scope > .search-body")).toHaveCount(1);
   await expect(first.locator(":scope > .search-badge")).toHaveCount(1);
   await expect(first.locator(".search-caret")).toHaveCount(0);
-  expect(await first.locator(":scope > *").evaluateAll(elements => elements.map(element => element.className))).toEqual(["search-body", "search-badge"]);
+  expect(await first.locator(":scope > *").evaluateAll(elements => elements.map(element => element.className))).toEqual(["search-body", "search-badge", "search-pill search-tab-pill"]);
+  await expect(first.locator(".search-tab-pill")).toHaveText("Current Cycle");
   await expect(first).toHaveClass(/is-selected/);
   await expect(page.locator(".search-legend kbd")).toHaveText(["↑", "↓", "Enter", "Esc"]);
   await expect(page.locator(".search-legend")).toContainText("Navigate");
@@ -236,14 +237,14 @@ test("the panel keeps its dimensions between an empty query and a full result li
   expect(filled.y).toBeCloseTo(empty.y, 1);
 });
 
-test("Enter reveals a workspace todo by expanding its card and highlighting the row", async ({ page }) => {
+test("Enter reveals a workspace todo by expanding its card and highlighting the row, in another tab too", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await openFixture(page, goldenFixture);
   await search(page, "Continue a todo after");
   await page.keyboard.press("Enter");
 
   await expect(page.locator("#searchPalette")).toBeHidden();
-  const card = page.locator('#content > .release[data-feature="1"] .card[data-task="0"]');
+  const card = page.locator('#content > .release[data-feature="4"] .card[data-task="0"]');
   await expect(card).toHaveAttribute("aria-expanded", "true");
   await expect(card.locator(".todo-item.search-hit")).toHaveCount(1);
   await expect(card.locator(".todo-item.search-hit .todo-text")).toHaveText("Continue a todo after pressing Enter");
@@ -275,6 +276,12 @@ test("Enter reveals a workspace todo by expanding its card and highlighting the 
     plateHasShadow: true,
     platePointerEvents: "none"
   });
+
+  // A hit in another tab switches to that tab before it is revealed.
+  await search(page, "Plan the next lorem");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#projectTitle .project-title-tab")).toHaveText("Next Cycle");
+  await expect(page.locator("#content .todo-item.search-hit .todo-text")).toHaveText("Plan the next lorem ipsum cycle");
 });
 
 test("a row highlight starts once its scrolled target is in view and stays faded until class cleanup", async ({ page }) => {
@@ -321,7 +328,7 @@ test("clicking a note result expands the collapsed feature note and marks the ex
   await page.locator(rows).first().click();
 
   await expect(page.locator("#searchPalette")).toBeHidden();
-  const note = page.locator('#content > .release[data-feature="1"] .feature-notes .task-note.task-warn');
+  const note = page.locator('#content > .release[data-feature="4"] .feature-notes .task-note.task-warn');
   await expect(note).toHaveAttribute("aria-expanded", "true");
   await expect(note).not.toHaveClass(/collapsed/);
   await expect(note.locator(".search-hit")).toHaveCount(1);
@@ -413,7 +420,7 @@ test("a group result reveals its heading and a text result reveals its paragraph
 
   await search(page, "Formatting toolbar");
   await page.keyboard.press("Enter");
-  await expect(page.locator('#content > .release[data-feature="1"] .card[data-task="0"] .todo-separator.search-hit')).toHaveText("Formatting toolbar");
+  await expect(page.locator('#content > .release[data-feature="4"] .card[data-task="0"] .todo-separator.search-hit')).toHaveText("Formatting toolbar");
 
   await search(page, "Selections remain stable");
   await page.keyboard.press("Enter");

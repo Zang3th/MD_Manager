@@ -46,12 +46,13 @@ window.MDManager = window.MDManager || {};
     const add = entry => { if (entry) items.push(entry); };
 
     project.features.forEach((feature, featureIndex) => {
-      if (feature.ignored) return;
+      if (feature.ignored || feature.tab?.ignored) return;
       /** @type {MDSearchLocation} */
       const place = feature.isBacklog ? "backlog" : feature.isArchived ? "archive" : "workspace";
       const tasks = feature.tasks.filter(task => !task.ignored);
+      const tab = feature.tab ? feature.tab.title : "";
       /** @type {Omit<MDSearchItem, "kind" | "badge" | "text">} */
-      const featureAnchor = { featureIndex, taskIndex: -1, taskPosition: -1, noteType: "", itemIndex: -1, lineIndex: -1, location: place, state: "", breadcrumb: [] };
+      const featureAnchor = { featureIndex, taskIndex: -1, taskPosition: -1, noteType: "", itemIndex: -1, lineIndex: -1, location: place, tab, state: "", breadcrumb: [] };
 
       add(item("feature", "feature", feature.title, {
         ...featureAnchor,
@@ -70,7 +71,7 @@ window.MDManager = window.MDManager || {};
         const taskIndex = feature.tasks.indexOf(task);
         const content = taskContent(task);
         /** @type {Omit<MDSearchItem, "kind" | "badge" | "text">} */
-        const taskAnchor = { featureIndex, taskIndex, taskPosition, noteType: "", itemIndex: -1, lineIndex: -1, location: place, state: "", breadcrumb: [feature.title, task.title] };
+        const taskAnchor = { featureIndex, taskIndex, taskPosition, noteType: "", itemIndex: -1, lineIndex: -1, location: place, tab, state: "", breadcrumb: [feature.title, task.title] };
 
         add(item("task", "task", task.title, {
           ...taskAnchor,

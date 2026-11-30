@@ -40,13 +40,13 @@ async function openFixture(page, markdown = fixture) {
     window.MDManager.files.save = async (/** @type {unknown} */ _handle, /** @type {string} */ value) => { window.__savedMarkdown = value; };
   }, markdown);
   await page.getByRole("button", { name: "Open File", exact: true }).click();
-  await expect(page.locator("#projectTitle")).toHaveText(markdown.match(/^#\s+(.+)$/m)?.[1] || "");
+  await expect(page.locator("#projectTitle")).toContainText(markdown.match(/^#\s+(.+)$/m)?.[1] || "");
 }
 
 /** @param {import("@playwright/test").Page} page */
 async function openGoldenFixture(page) {
   await openFixture(page, goldenFixture);
-  await expect(page.locator("#projectTitle")).toHaveText("Lorem Ipsum Product Roadmap");
+  await expect(page.locator("#projectTitle")).toHaveText("Lorem Ipsum Product Roadmap/Current Cycle");
 }
 
 /** @param {import("@playwright/test").Page} page */
@@ -98,21 +98,20 @@ function archiveIsoDate(offset) {
 
 /** @param {number} count */
 function largeArchiveFixture(count) {
-  const features = Array.from({ length: count }, (_, index) => `## Archived ${String(index + 1).padStart(3, "0")}\n#Version\n- ${Math.floor(index / 10) + 1}.${index % 10}.0\n#Date\n- ${archiveIsoDate(index)}\n### Done ${index + 1}\n- [x] ~done~`).join("\n\n");
-  return `# Large Archive\n\n#Archive\n# Archive\n\n${features}`;
+  const features = Array.from({ length: count }, (_, index) => `#Archived\n## Archived ${String(index + 1).padStart(3, "0")}\n#Version\n- ${Math.floor(index / 10) + 1}.${index % 10}.0\n#Date\n- ${archiveIsoDate(index)}\n### Done ${index + 1}\n- [x] ~done~`).join("\n\n");
+  return `# Large Archive\n\n${features}`;
 }
 
 const swimlaneFixture = `# Swimlane Review
 
-#Archive
-# Archive
-
+#Archived
 ## Missing metadata
 #Version
 - 9.0.0
 ### Undated task
 - [x] ~done~
 
+#Archived
 ## Later feature
 #Version
 - v3.2.1
@@ -121,6 +120,7 @@ const swimlaneFixture = `# Swimlane Review
 ### Later task
 - [x] ~done~
 
+#Archived
 ## Early feature
 #Version
 - 2.1.0
@@ -275,9 +275,9 @@ test("local fonts, SVG symbols, custom tooltips, and editor controls are determi
   await expect(page.locator("body [title]")).toHaveCount(0);
   await expect(page.locator("#toggleHelp use")).toHaveAttribute("href", "#icon-help");
   await expect(page.locator("#addFeature")).toBeVisible();
-  await expect(page.locator("#addFeature")).toHaveAttribute("data-tooltip", "New feature");
+  await expect(page.locator("#addFeature")).toHaveAttribute("data-tooltip", "New");
   await page.locator("#addFeature").hover();
-  await expect(page.locator("#appTooltip")).toHaveText("New feature");
+  await expect(page.locator("#appTooltip")).toHaveText("New");
   await expect(page.locator("#toggleViewMenu .view-chevron")).toBeVisible();
   await expect(page.locator('.task-check .ui-icon use[href="#icon-check"]')).toBeVisible();
   await expect(page.locator('.task-in-progress .ui-icon use[href="#icon-progress"]')).toBeVisible();
@@ -435,6 +435,14 @@ test("Golden File Workspace pinned jump with Backlog matches platform visual bas
   await captureVisualThemes(page, "workspace-pinned-backlog", ["dark", "light"]);
 });
 
+test("Golden File Tab switcher matches platform visual baselines", async ({ page }) => {
+  await openGoldenFixture(page);
+  await page.locator("#tabSwitcherButton").click();
+  await expect(page.locator("#tabSwitcher")).toBeVisible();
+  await expect(page.locator("#tabSwitcher .tab-entry")).toHaveCount(3);
+  await captureVisualThemes(page, "tab-switcher", ["dark"]);
+});
+
 test("Golden File Help dialog matches platform visual baselines", async ({ page }) => {
   await openGoldenFixture(page);
   await page.locator("#toggleHelp").click();
@@ -560,7 +568,7 @@ test("feature actions use a consistent overflow menu", async ({ page }) => {
   await expect(page.locator(".notification-body").last()).toHaveText("Active Feature is not 100% complete.");
 });
 
-test("archive action persists the complete feature at the end and undo restores it", async ({ page }) => {
+test("archive action persists the complete feature at its position and undo restores it", async ({ page }) => {
   await openFixture(page);
   await page.locator(".card-header").first().click();
   await page.locator(".card").first().locator(".checkbox").nth(1).click();
@@ -580,10 +588,9 @@ test("archive action persists the complete feature at the end and undo restores 
   await expect(page.locator("#content > .release .release-title")).toHaveText(["Open Feature"]);
   await page.keyboard.press("Control+s");
   const saved = await page.evaluate(() => window.__savedMarkdown);
-  expect(saved.indexOf("#Archive")).toBeGreaterThan(saved.indexOf("#Backlog"));
-  expect(saved.slice(saved.indexOf("#Archive"))).toContain("## Active Feature");
-  expect(saved.slice(saved.indexOf("#Archive"))).toContain("### Started Task");
-  expect(saved.trim().endsWith("- [x] ~first~")).toBe(true);
+  expect(saved).toContain("#Archived\n## Active Feature");
+  expect(saved.indexOf("## Active Feature")).toBeLessThan(saved.indexOf("## Open Feature"));
+  expect(saved.indexOf("### Started Task")).toBeLessThan(saved.indexOf("## Open Feature"));
   await page.locator("#undoChange").click();
   await expect(page.locator("#content > .release .release-title")).toHaveText(["Active Feature", "Open Feature"]);
   await expect(page.locator("#saveFile")).toHaveClass(/dirty/);
@@ -704,7 +711,7 @@ test("features can be pinned, reached with P, persisted, and unpinned", async ({
   await expect(target).toHaveClass(/pinned/);
   await expect(target.locator('.feature-pin use')).toHaveAttribute("href", "#icon-pin");
   await page.locator("#saveFile").click();
-  await expect.poll(() => page.evaluate(() => window.__savedMarkdown)).toMatch(/#Pin\n## Feature 4/);
+  await expect.poll(() => page.evaluate(() => window.__savedMarkdown)).toMatch(/#Pinned\n## Feature 4/);
 
   const content = page.locator("#content");
   await content.evaluate(element => { element.scrollLeft = 0; });
@@ -733,14 +740,14 @@ test("features can be pinned, reached with P, persisted, and unpinned", async ({
   await expect(last).not.toHaveClass(/pinned/);
   await expect(last.locator(".feature-pin")).toHaveCount(0);
   await page.locator("#saveFile").click();
-  await expect.poll(() => page.evaluate(() => window.__savedMarkdown)).not.toMatch(/#Pin/);
+  await expect.poll(() => page.evaluate(() => window.__savedMarkdown)).not.toMatch(/#Pinned/);
 });
 
-test("parser warnings for duplicate #Pin tags reach the notifications", async ({ page }) => {
-  await openFixture(page, "# P\n\n#Pin\n## First\n### A\n- [ ] one\n\n#Pin\n## Second\n### B\n- [ ] two");
+test("parser warnings for duplicate #Pinned tags reach the notifications", async ({ page }) => {
+  await openFixture(page, "# P\n\n#Pinned\n## First\n### A\n- [ ] one\n\n#Pinned\n## Second\n### B\n- [ ] two");
   await expect(page.locator("#content > .release").first()).toHaveClass(/pinned/);
   await expect(page.locator("#content > .release").nth(1)).not.toHaveClass(/pinned/);
-  await expect(page.locator(".notification-warning")).toContainText("multiple #Pin tags");
+  await expect(page.locator(".notification-warning")).toContainText("multiple #Pinned tags");
 });
 
 test("text below a task label keeps its position and visual hierarchy", async ({ page }) => {
@@ -1503,13 +1510,15 @@ test("New button and task buttons create features and tasks through existing edi
   await openFixture(page);
   const addFeature = page.getByRole("button", { name: "New", exact: true });
   await expect(addFeature).toBeEnabled();
-  expect(await addFeature.evaluate(button => button.nextElementSibling?.id)).toBe("undoSystemControls");
-  expect(await addFeature.evaluate(button => button.parentElement?.nextElementSibling?.querySelector("button")?.id)).toBe("saveFile");
+  expect(await addFeature.evaluate(button => button.closest(".add-menu")?.nextElementSibling?.id)).toBe("undoSystemControls");
+  expect(await addFeature.evaluate(button => button.closest(".edit-tools")?.nextElementSibling?.querySelector("button")?.id)).toBe("saveFile");
   await addFeature.click();
+  await page.locator("#newFeature").click();
   await expect(page.locator("#featureEditorTitle")).toHaveValue("New Feature");
   await page.locator("#cancelFeatureEditor").click();
   await expect(page.locator("#content > .release")).toHaveCount(2);
   await addFeature.click();
+  await page.locator("#newFeature").click();
   await page.evaluate(() => {
     const serialize = window.MDManager.markdown.serialize;
     window.__serializationCount = 0;
@@ -1523,7 +1532,7 @@ test("New button and task buttons create features and tasks through existing edi
   await expect(page.locator("#content > .release")).toHaveCount(3);
   await expect(page.locator("#content > .release").last().locator(".release-title")).toHaveText("New Feature");
   await expect(page.locator(".notification-title").last()).toHaveText("Feature added");
-  await expect(page.locator(".notification-body").last()).toHaveText('New Feature added to "Test Project".');
+  await expect(page.locator(".notification-body").last()).toHaveText("New Feature added to Test Project.");
   await expect(page.locator(".notification").last().locator(".notification-value")).toHaveText(["New Feature", "Test Project"]);
 
   const firstFeature = page.locator("#content > .release").first();
@@ -1546,6 +1555,7 @@ test("New button and task buttons create features and tasks through existing edi
 test("feature and task creation can start from their bundled templates", async ({ page }) => {
   await openFixture(page);
   await page.getByRole("button", { name: "New", exact: true }).click();
+  await page.locator("#newFeature").click();
   await expect(page.locator("#featureEditorTitle")).toHaveValue("New Feature");
   await expect(page.locator("#featureEditorMetadata")).toHaveValue(/#Version/);
   await page.locator("#saveFeatureEditor").click();
@@ -1569,6 +1579,7 @@ test("adding a feature scrolls its column into view", async ({ page }) => {
   const content = page.locator("#content");
   await content.evaluate(element => { element.scrollLeft = 0; });
   await page.getByRole("button", { name: "New", exact: true }).click();
+  await page.locator("#newFeature").click();
   await page.locator("#saveFeatureEditor").click();
   const addedFeature = page.locator("#content > .release").last();
   await expect(addedFeature.locator(".release-title")).toHaveText("New Feature");
@@ -1752,7 +1763,7 @@ test("backlog opens as a separate pane and closes from its framed button", async
 });
 
 test("backlog toggle opens an unsaved placeholder that its first task creates", async ({ page }) => {
-  await openFixture(page, "# No Backlog\n\n## Feature\n### Task\n- [ ] pending\n\n#Archive\n# Archive\n## Old\n### Done\n- [x] ~finished~");
+  await openFixture(page, "# No Backlog\n\n## Feature\n### Task\n- [ ] pending\n\n#Archived\n## Old\n### Done\n- [x] ~finished~");
   await toggleBacklogFromView(page);
   await expect(page.locator("#backlog")).toBeVisible();
   await expect(page.locator(".backlog-title")).toHaveText("Backlog");
@@ -1762,7 +1773,7 @@ test("backlog toggle opens an unsaved placeholder that its first task creates", 
   await page.locator("#saveTaskEditor").click();
   await expect(page.locator("#backlog .card-title")).toHaveText("New Task");
   await page.locator("#saveFile").click();
-  await expect.poll(() => page.evaluate(() => window.__savedMarkdown)).toMatch(/- \[ \] pending\n+#Backlog\n## Backlog\n+### New Task\n[\s\S]*#Archive\n/);
+  await expect.poll(() => page.evaluate(() => window.__savedMarkdown)).toMatch(/- \[x\] ~finished~\n+#Backlog\n## Backlog\n+### New Task/);
   await page.locator("#undoChange").click();
   await expect(page.locator("#backlog")).toBeVisible();
   await expect(page.locator("#backlog .card")).toHaveCount(0);
@@ -2003,7 +2014,7 @@ test("Archive endpoint caps, stationary marks, and whole-lane emphasis stay cohe
     return [style.borderTopColor, style.boxShadow, style.transform];
   })).toEqual(featureResting);
 
-  await openFixture(page, "# Caps\n\n#Archive\n# Archive\n\n## Short\n#Date\n- 2020-01-01 - 2020-01-02\n### Done\n- [x] ~done~\n\n## Long\n#Date\n- 2020-01-01 - 2030-12-31\n### Done\n- [x] ~done~");
+  await openFixture(page, "# Caps\n\n#Archived\n## Short\n#Date\n- 2020-01-01 - 2020-01-02\n### Done\n- [x] ~done~\n\n#Archived\n## Long\n#Date\n- 2020-01-01 - 2030-12-31\n### Done\n- [x] ~done~");
   await toggleArchiveFromView(page);
   await settleLayout(page);
   const short = page.locator("#archive .archive-active-segment").first();
@@ -2280,7 +2291,7 @@ test("a large Archive keeps shared calendar DOM bounded per lane", async ({ page
 
 test("Archive scrolling appears only for overflow", async ({ page }) => {
   await page.setViewportSize({ width: 1000, height: 720 });
-  await openFixture(page, "# Short Archive\n\n#Archive\n# Releases\n\n## Release\n#Date\n- 01.01.2024\n### Task\n- [x] ~done~");
+  await openFixture(page, "# Short Archive\n\n#Archived\n## Release\n#Date\n- 01.01.2024\n### Task\n- [x] ~done~");
   await toggleArchiveFromView(page);
   const archive = page.locator("#archive");
   const content = archive.locator(":scope > .archive-content");
@@ -2293,7 +2304,7 @@ test("statistics can close and reopen in Workspace and are unavailable in Archiv
   const content = page.locator("#content");
   const firstRelease = page.locator("#content > .release").first();
   await expect(stats).toBeVisible();
-  await expect(stats.locator("thead th")).toHaveText(["", "Archive", "Done", "Active", "Open", "Backlog"]);
+  await expect(stats.locator("thead th")).toHaveText(["", "Archive", "Done", "Active", "Open"]);
   const statsBottom = await stats.evaluate(node => node.getBoundingClientRect().bottom);
   await expect.poll(async () => (await stats.boundingBox()).x).toBe((await firstRelease.boundingBox()).x);
   await expect.poll(() => content.evaluate(node => node.getBoundingClientRect().left)).toBe(0);
@@ -2314,7 +2325,7 @@ test("statistics can close and reopen in Workspace and are unavailable in Archiv
 test("Workspace zoom changes only feature-card width and stays available across view rerenders", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   const zoomFixture = fixture.replace("\n#Backlog", "\n\n## Third Feature\n### Third Task\n- [ ] pending\n\n## Fourth Feature\n### Fourth Task\n- [ ] pending\n\n## Fifth Feature\n### Fifth Task\n- [ ] pending\n\n#Backlog");
-  await openFixture(page, `${zoomFixture}\n\n#Archive\n# Archive\n\n## Archived Feature\n#Date\n- 2025-01-01\n### Done\n- [x] ~done~`);
+  await openFixture(page, zoomFixture.replace("\n\n#Backlog", "\n\n#Archived\n## Archived Feature\n#Date\n- 2025-01-01\n### Done\n- [x] ~done~\n\n#Backlog"));
   const zoom = page.locator("#workspaceZoom");
   const button = page.locator("#toggleWorkspaceZoom");
   const sliderPanel = page.locator("#workspaceZoomSlider");
@@ -2506,7 +2517,7 @@ test("Workspace zoom holds the spot under the viewport centre from any scroll po
 });
 
 test("the reserved scrollbar gutter is published instead of assumed", async ({ page }) => {
-  await openFixture(page, `${fixture}\n\n#Archive\n# Archive\n\n## Shipped\n#Date\n- 15.01.2024\n### Done task\n- [x] ~detail~`);
+  await openFixture(page, fixture.replace("\n#Backlog", "\n#Archived\n## Shipped\n#Date\n- 15.01.2024\n### Done task\n- [x] ~detail~\n\n#Backlog"));
   const gutter = await page.evaluate(() => {
     const probe = document.createElement("div");
     probe.style.cssText = "position:absolute;top:-9999px;left:-9999px;width:100px;height:100px;overflow-y:auto;scrollbar-gutter:stable;visibility:hidden";
@@ -2811,8 +2822,8 @@ test("keyboard copy pastes a task at the pointer and resets completed todos", as
   await expect(page.locator("#content > .release").nth(1).locator(".card")).toHaveCount(1);
 });
 
-test("context copy inserts feature cards before or after the pointed midpoint", async ({ page }) => {
-  await openFixture(page, "# Copy\n\n## Alpha\n#Info\n- Details\n### Finished\n- [x] ~done~\n\n## Beta\n### Existing\n- [ ] open");
+test("context copy inserts feature cards before or after the pointed midpoint, keeping hidden features in place", async ({ page }) => {
+  await openFixture(page, "# Copy\n\n## Alpha\n#Info\n- Details\n### Finished\n- [x] ~done~\n\n#Ignored\n## Hidden\n### Secret\n- [ ] hidden\n\n## Beta\n### Existing\n- [ ] open");
   const features = page.locator("#content > .release");
   await features.nth(0).locator(".card-header").click();
   await features.nth(0).locator(".note-toggle").click();
@@ -2841,6 +2852,14 @@ test("context copy inserts feature cards before or after the pointed midpoint", 
   await page.mouse.click(betaBounds.x + betaBounds.width * .25, betaBounds.y + betaBounds.height - 4, { button: "right" });
   await expect(page.locator("#content .release-title")).toHaveText(["Alpha", "Alpha", "Beta", "Alpha"]);
   await expect(page.locator(".clipboard-indicator")).toHaveCount(0);
+
+  // The right half of the first card inserts before its visible right neighbor, behind the hidden feature.
+  await features.nth(0).locator(".release-header").click({ button: "right" });
+  const alphaBounds = await features.nth(0).boundingBox();
+  await page.mouse.click(alphaBounds.x + alphaBounds.width * .75, alphaBounds.y + alphaBounds.height - 4, { button: "right" });
+  await expect(page.locator("#content .release-title")).toHaveText(["Alpha", "Alpha", "Alpha", "Beta", "Alpha"]);
+  await page.locator("#saveFile").click();
+  await expect.poll(async () => Array.from((await page.evaluate(() => window.__savedMarkdown)).matchAll(/^## (.+)$/gm), match => match[1])).toEqual(["Alpha", "Hidden", "Alpha", "Alpha", "Beta", "Alpha"]);
 });
 
 test("help popover documents shortcuts and Markdown and closes predictably", async ({ page }) => {
@@ -2882,8 +2901,8 @@ test("help popover documents shortcuts and Markdown and closes predictably", asy
   await expect(shortcutTab).toBeFocused();
   await markdownTab.click();
   await expect(markdownPanel).toContainText("#Backlog");
-  await expect(markdownPanel).toContainText("#Pin");
-  await expect(markdownPanel).toContainText("#Ignore");
+  await expect(markdownPanel).toContainText("#Pinned");
+  await expect(markdownPanel).toContainText("#Ignored");
   await expect(markdownPanel.locator(".markdown-reference > div").filter({ hasText: "#Version" }).locator("dd")).toHaveText("Feature version numbering");
   await expect(markdownPanel.locator(".markdown-reference > div").filter({ hasText: "#Info" }).locator("dd")).toHaveText("Informational note for a feature or task");
   await expect(markdownPanel.locator(".markdown-reference > div").filter({ hasText: "#Warn" }).locator("dd")).toHaveText("Warning note for a feature or task");
@@ -3060,6 +3079,7 @@ test("adding and immediately deleting a task or feature returns to the saved sta
   await expect(page.locator("#undoChange")).toBeEnabled();
 
   await page.getByRole("button", { name: "New", exact: true }).click();
+  await page.locator("#newFeature").click();
   await page.locator("#saveFeatureEditor").click();
   await expect(save).toHaveClass(/dirty/);
   const addedFeature = page.locator("#content > .release").last();

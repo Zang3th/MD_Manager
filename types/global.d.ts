@@ -53,9 +53,24 @@ type MDFeature = {
   isArchived?: boolean;
   isPinned?: boolean;
   ignored?: boolean;
+  /** The tab the feature belongs to; null for the backlog and for files without tabs. */
+  tab?: MDTab | null;
 };
+/** Feature lists the domain derives for one render. */
+type MDRenderLists = { workspace: MDFeature[]; archive: MDFeature[]; statistics: MDFeature[]; emptyBacklog: MDFeature };
+/** One entry of the tab switcher. */
+type MDTabEntry = {
+  index: number;
+  title: string;
+  digit: number;
+  active: boolean;
+  segments: { archive: number; done: number; active: number; open: number; total: number };
+  percentage: number;
+};
+/** A tab: a further level-one heading of the file. */
+type MDTab = { title: string; ignored: boolean };
 type MDMarkdownWarning = { lineNumber: number; message: string };
-type MDProject = { title: string; newline: string; beforeFeatures: string[]; features: MDFeature[]; warnings: MDMarkdownWarning[]; hasArchive?: boolean; archiveTitle?: string };
+type MDProject = { title: string; newline: string; beforeFeatures: string[]; features: MDFeature[]; tabs: MDTab[]; warnings: MDMarkdownWarning[] };
 type MDArchiveScale = "day" | "week" | "month" | "year";
 type MDArchiveUnit = import("@zang3th/md-libs/core").dates.MDLPeriodUnit;
 type MDArchiveDate = { value: string; time: number; year: number; month: number; day: number };
@@ -70,8 +85,8 @@ type MDChartScale = { max: number; ticks: number[] };
 type MDChartPoint = { size: number; days: number; titles: string[] };
 type MDChartBin = { from: number; to: number; count: number };
 type MDStatusCounts = { done: number; active: number; open: number; archive: number };
-type MDStatisticsCounts = { features: MDStatusCounts & { backlog: string }; tasks: MDStatusCounts & { backlog: number }; entries: MDStatusCounts & { backlog: number } };
-type MDStatusSegments = { archive: number; done: number; active: number; open: number; backlog: number; total: number };
+type MDStatisticsCounts = { features: MDStatusCounts; tasks: MDStatusCounts; entries: MDStatusCounts };
+type MDStatusSegments = { archive: number; done: number; active: number; open: number; total: number };
 type MDStatisticsOverview = { features: MDStatusSegments; tasks: MDStatusSegments; entries: MDStatusSegments; completedFeatures: number; doneTodos: number; plannedTodos: number; todoPercentage: number };
 type MDStatisticsCharts = { count: number; excluded: number; meanDays: number | null; minDays: number | null; maxDays: number | null; points: MDChartPoint[]; bins: MDChartBin[]; sizeScale: MDChartScale; durationScale: MDChartScale; frequencyScale: MDChartScale };
 type MDArchiveTimelineLane = { feature: MDFeature; startDay: number; endExclusive: number; ranges: MDArchiveTimelineSegment[]; points: MDArchiveTimelinePoint[]; pauses: MDArchiveTimelinePause[]; metrics: MDArchiveTimelineMetrics; accessibleSummary: string };
@@ -100,6 +115,8 @@ type MDSearchItem = {
   itemIndex: number;
   lineIndex: number;
   location: MDSearchLocation;
+  /** Title of the feature's tab; empty for the backlog and files without tabs. */
+  tab: string;
   state: MDSearchState;
   breadcrumb: string[];
 };
@@ -116,7 +133,9 @@ type MDFileHandle = {
   isSameEntry(other: MDFileHandle): Promise<boolean>;
 };
 type MDViewOptions = { showArchived?: boolean; showDone?: boolean };
-type MDRecentFile = { id: string; name: string; projectTitle?: string; featureWidth?: 380 | 460 | 540; showArchived?: boolean; showDone?: boolean; handle: MDFileHandle; openedAt: number };
+type MDRecentFile = { id: string; name: string; projectTitle?: string; featureWidth?: 380 | 460 | 540; showArchived?: boolean; showDone?: boolean; tab?: string; handle: MDFileHandle; openedAt: number };
+/** View options remembered per file, with the title of the last active tab. */
+type MDRememberedView = MDViewOptions & { tab?: string };
 type MDOpenedFile = {handle: MDFileHandle; markdown: string; stamp?: string};
 type MDViewState = {
   tasks: boolean[];
@@ -136,4 +155,6 @@ type MDViewState = {
   backlogScrollLeft: number;
   backlogScrollTop: number;
   focusSelector?: string;
+  /** The active tab when the state was captured; undo and redo switch back to it. */
+  tab?: MDTab | null;
 };

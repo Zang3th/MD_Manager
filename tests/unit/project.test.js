@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const load = require("./load-classic");
 
 const { domain } = load("domain/project.js");
-/** @returns {{features: any[], hasArchive?: boolean}} */
+/** @returns {{features: any[]}} */
 const project = () => ({ features: [
   { title: "A", tasks: [{ title: "A1", lines: ["- [ ] one", "#### Next", "- [ ] two"] }] },
   { title: "B", tasks: [{ title: "B1", lines: ["- [ ] three"] }] },
@@ -67,58 +67,61 @@ test("tasks move within and between features", () => {
   assert.deepEqual(value.features[1].tasks.map((/** @type {any} */ x) => x.title), ["B1", "A1"]);
 });
 
-test("archiving moves complete features behind the backlog and rejects individual task moves", () => {
+test("archiving and unarchiving only toggle the flag, keep the position, and reject individual task moves", () => {
   const value = project();
-  value.features[0].version = "10.0.0";
-  value.features[1].version = "2.0.0";
   value.features[0].tasks[0].lines = ["- [x] ~one~", "#### Next", "- [x] ~two~"];
-  value.features[1].tasks[0].lines = ["- [x] ~three~"];
+  value.features[0].isPinned = true;
   assert.equal(domain.archiveFeature(value, 0), true);
-  assert.equal(domain.archiveFeature(value, 0), true);
-  assert.deepEqual(value.features.map(feature => feature.title), ["Backlog", "B", "A"]);
-  assert.deepEqual(value.features.map(feature => Boolean(feature.isArchived)), [false, true, true]);
-  assert.equal(value.hasArchive, true);
-  const before = value.features[2].tasks.length;
-  assert.equal(domain.moveTask(value, 1, 0, 2, before), false);
+  assert.deepEqual(value.features.map(feature => [feature.title, Boolean(feature.isArchived), Boolean(feature.isPinned)]), [["A", true, false], ["B", false, false], ["Backlog", false, false]]);
+  assert.equal(domain.moveTask(value, 1, 0, 0, 0), false);
   assert.equal(value.features[1].tasks.length, 1);
-  assert.equal(value.features[2].tasks.length, before);
-  assert.equal(domain.restoreArchivedFeature(value, value.features[2], 0, true, false), true);
-  assert.deepEqual(value.features.map(feature => feature.title), ["A", "Backlog", "B"]);
-  assert.equal(value.features[0].isPinned, true);
-  assert.equal(value.hasArchive, false);
-});
-
-test("unarchiving without comparable metadata restores the feature at the far left", () => {
-  const value = project();
-  value.features[0].tasks[0].lines = ["- [x] ~one~", "#### Next", "- [x] ~two~"];
-  const archived = value.features[0];
+  assert.equal(domain.restoreArchivedFeature(value, value.features[0], true), true);
+  assert.deepEqual(value.features.map(feature => [feature.title, Boolean(feature.isArchived), Boolean(feature.isPinned)]), [["A", false, true], ["B", false, false], ["Backlog", false, false]]);
   assert.equal(domain.archiveFeature(value, 0), true);
-  assert.equal(domain.unarchiveFeature(value, value.features.indexOf(archived)), true);
-  assert.deepEqual(value.features.map(feature => feature.title), ["A", "B", "Backlog"]);
-  assert.equal(archived.isArchived, false);
-  assert.equal(value.hasArchive, true);
+  assert.equal(domain.unarchiveFeature(value, 0), true);
+  assert.deepEqual(value.features.map(feature => [feature.title, Boolean(feature.isArchived)]), [["A", false], ["B", false], ["Backlog", false]]);
   assert.equal(domain.unarchiveFeature(value, 0), false);
 });
 
-test("unarchiving prefers chronological date placement and falls back to numeric version placement", () => {
-  const dated = { features: [
-    { title: "January", dates: [{ from: "2026-01-01", to: "" }], tasks: [] },
-    { title: "Undated", dates: [], tasks: [] },
-    { title: "March", dates: [{ from: "01.03.2026", to: "" }], tasks: [] },
-    { title: "Backlog", isBacklog: true, tasks: [] },
-    { title: "February", isArchived: true, dates: [{ from: "2026-02-01", to: "" }], tasks: [] }
+test("features move and insert across archived features but never behind the backlog", () => {
+  /** @type {{features: any[]}} */
+  const value = { features: [
+    { title: "A", tasks: [] },
+    { title: "Old", isArchived: true, tasks: [] },
+    { title: "B", tasks: [] },
+    { title: "Backlog", isBacklog: true, tasks: [] }
   ] };
-  assert.equal(domain.unarchiveFeature(dated, 4), true);
-  assert.deepEqual(dated.features.map(feature => feature.title), ["January", "Undated", "February", "March", "Backlog"]);
+  assert.equal(domain.moveFeature(value, 0, 2), true);
+  assert.deepEqual(value.features.map(x => x.title), ["Old", "B", "A", "Backlog"]);
+  assert.equal(domain.moveFeature(value, 0, 2), false);
+  domain.insertFeature(value, 99, { title: "C", tasks: [] });
+  assert.deepEqual(value.features.map(x => x.title), ["Old", "B", "A", "C", "Backlog"]);
+});
 
-  const versioned = { features: [
-    { title: "One", version: "1.0.0", dates: [], tasks: [] },
-    { title: "Three", version: "v3.0.0", dates: [], tasks: [] },
-    { title: "Backlog", isBacklog: true, tasks: [] },
-    { title: "Two", version: "2.0.0", isArchived: true, dates: [{ from: "2026-02-01", to: "" }], tasks: [] }
+test("the workspace keeps file order and shows archived features at their position", () => {
+  /** @type {{features: any[]}} */
+  const value = { features: [
+    { title: "A", tasks: [] },
+    { title: "Old", isArchived: true, tasks: [] },
+    { title: "Hidden", isArchived: true, ignored: true, tasks: [] },
+    { title: "B", tasks: [] },
+    { title: "Backlog", isBacklog: true, tasks: [] }
   ] };
-  assert.equal(domain.unarchiveFeature(versioned, 3), true);
-  assert.deepEqual(versioned.features.map(feature => feature.title), ["One", "Two", "Three", "Backlog"]);
+  assert.deepEqual(Array.from(domain.workspaceFeatures(value, false), (/** @type {any} */ x) => x.title), ["A", "B"]);
+  assert.deepEqual(Array.from(domain.workspaceFeatures(value, true), (/** @type {any} */ x) => x.title), ["A", "Old", "B"]);
+});
+
+test("the archive lists done features in file order, then archived features sorted for display", () => {
+  const done = ["- [x] ~done~"];
+  /** @type {{features: any[]}} */
+  const value = { features: [
+    { title: "Ten", version: "10.0.0", dates: [], isArchived: true, tasks: [{ title: "T", lines: done }] },
+    { title: "Done", version: "", dates: [], tasks: [{ title: "T", lines: done }] },
+    { title: "Two", version: "2.0.0", dates: [], isArchived: true, tasks: [{ title: "T", lines: done }] },
+    { title: "Open", version: "", dates: [], tasks: [{ title: "T", lines: ["- [ ] open"] }] }
+  ] };
+  assert.deepEqual(Array.from(domain.archiveTimelineFeatures(value, false), (/** @type {any} */ x) => x.title), ["Two", "Ten"]);
+  assert.deepEqual(Array.from(domain.archiveTimelineFeatures(value, true), (/** @type {any} */ x) => x.title), ["Done", "Two", "Ten"]);
 });
 
 test("incomplete features cannot be archived", () => {
@@ -138,13 +141,11 @@ test("delete operations remove only their target", () => {
   assert.deepEqual(value.features.map(x => x.title), ["A", "Backlog"]);
 });
 
-test("a created backlog is empty and placed before the archive", () => {
+test("a created backlog is empty and placed at the end of the file", () => {
   /** @type {{features: any[]}} */
   const value = { features: [{ title: "A", tasks: [] }, { title: "Old", isArchived: true, tasks: [] }] };
-  assert.equal(domain.createBacklog(value), 1);
-  assert.deepEqual(value.features.map(x => [x.title, Boolean(x.isBacklog), x.tasks.length]), [["A", false, 0], ["Backlog", true, 0], ["Old", false, 0]]);
-  const withoutArchive = { features: [{ title: "A", tasks: [] }] };
-  assert.equal(domain.createBacklog(withoutArchive), 1);
+  assert.equal(domain.createBacklog(value), 2);
+  assert.deepEqual(value.features.map(x => [x.title, Boolean(x.isBacklog), x.tasks.length]), [["A", false, 0], ["Old", false, 0], ["Backlog", true, 0]]);
   assert.notEqual(domain.emptyBacklog(), domain.emptyBacklog());
 });
 
@@ -188,22 +189,6 @@ test("todos dropped into an empty group follow the anchor or end preceding notes
   assert.deepEqual(value.features[0].tasks[3].lines, ["- [ ] three"]);
 });
 
-test("workspace order puts visible archived features first in archive order only when enabled", () => {
-  const done = [{ title: "T", lines: ["- [x] ~done~"] }];
-  const value = { features: [
-    { title: "Regular", tasks: [{ title: "R", lines: ["- [ ] open"] }] },
-    { title: "Hidden", ignored: true, tasks: done },
-    { title: "Backlog", isBacklog: true, tasks: [] },
-    { title: "Undated", isArchived: true, tasks: done },
-    { title: "Later", version: "1.2.0", isArchived: true, tasks: done },
-    { title: "Ignored archive", version: "0.1.0", isArchived: true, ignored: true, tasks: done },
-    { title: "Earlier", version: "1.0.0", isArchived: true, tasks: done }
-  ] };
-  assert.deepEqual(Array.from(domain.workspaceFeatures(value, false), feature => feature.title), ["Regular"]);
-  assert.deepEqual(Array.from(domain.workspaceFeatures(value, true), feature => feature.title), ["Earlier", "Later", "Undated", "Regular"]);
-  assert.deepEqual(value.features.map(feature => feature.title), ["Regular", "Hidden", "Backlog", "Undated", "Later", "Ignored archive", "Earlier"]);
-});
-
 test("timeline features add complete, unarchived workspace features only when done lanes are enabled", () => {
   const done = [{ title: "T", lines: ["- [x] ~done~"] }];
   const value = { features: [
@@ -215,4 +200,105 @@ test("timeline features add complete, unarchived workspace features only when do
   ] };
   assert.deepEqual(Array.from(domain.archiveTimelineFeatures(value, false), feature => feature.title), ["Archived"]);
   assert.deepEqual(Array.from(domain.archiveTimelineFeatures(value, true), feature => feature.title), ["Ready", "Archived"]);
+});
+
+test("tab ranges, inserts, moves, and pins stay inside their tab", () => {
+  const one = { title: "One", ignored: false };
+  const empty = { title: "Empty", ignored: false };
+  const two = { title: "Two", ignored: true };
+  /** @type {{features: any[], tabs: any[]}} */
+  const value = { tabs: [one, empty, two], features: [
+    { title: "A", tab: one, tasks: [] },
+    { title: "B", tab: one, tasks: [] },
+    { title: "C", tab: two, tasks: [] },
+    { title: "Backlog", isBacklog: true, tab: null, tasks: [] }
+  ] };
+  assert.deepEqual({ ...domain.tabRange(value, one) }, { start: 0, end: 2 });
+  assert.deepEqual({ ...domain.tabRange(value, empty) }, { start: 2, end: 2 });
+  assert.deepEqual({ ...domain.tabRange(value, two) }, { start: 2, end: 3 });
+  assert.deepEqual(Array.from(domain.visibleTabs(value), (/** @type {any} */ tab) => tab.title), ["One", "Empty"]);
+
+  domain.insertFeature(value, 99, { title: "New", tab: empty, tasks: [] });
+  domain.insertFeature(value, 0, { title: "Late", tab: two, tasks: [] });
+  assert.deepEqual(value.features.map(x => x.title), ["A", "B", "New", "Late", "C", "Backlog"]);
+  assert.equal(domain.moveFeature(value, 0, 99), true);
+  assert.deepEqual(value.features.map(x => x.title), ["B", "A", "New", "Late", "C", "Backlog"]);
+  assert.equal(domain.moveFeature(value, 4, 0), true);
+  assert.deepEqual(value.features.map(x => x.title), ["B", "A", "New", "C", "Late", "Backlog"]);
+
+  assert.deepEqual(Array.from(domain.workspaceFeatures(value, false, one), (/** @type {any} */ x) => x.title), ["B", "A"]);
+  assert.deepEqual(Array.from(domain.workspaceFeatures(value, true, empty), (/** @type {any} */ x) => x.title), ["New"]);
+
+  assert.equal(domain.setFeaturePinned(value, 0, true), true);
+  assert.equal(domain.setFeaturePinned(value, 2, true), true);
+  assert.equal(domain.setFeaturePinned(value, 1, true), true);
+  assert.deepEqual(value.features.map(x => Boolean(x.isPinned)), [false, true, true, false, false, false]);
+});
+
+const tabApp = load("io/markdown.js", "domain/project.js");
+const tabSource = "# P\n\n# One\n\n## A\n\n#Ignored\n# Hidden\n\n## H\n\n# Two\n\n## B\n\n## C\n\n#Backlog\n## Backlog";
+
+test("tab titles must be non-empty and unique, ignored tabs included", () => {
+  const value = tabApp.markdown.parse(tabSource);
+  assert.equal(tabApp.domain.tabTitleProblem(value, "  "), "empty");
+  assert.equal(tabApp.domain.tabTitleProblem(value, " Hidden "), "duplicate");
+  assert.equal(tabApp.domain.tabTitleProblem(value, "One", value.tabs[0]), "");
+  assert.equal(tabApp.domain.tabTitleProblem(value, "Three"), "");
+});
+
+test("adding, renaming, moving, and removing tabs keep the file grouped and are reversible", () => {
+  const value = tabApp.markdown.parse(tabSource);
+  const serialize = () => tabApp.markdown.serialize(value);
+
+  const added = tabApp.domain.createTab(" Three ");
+  assert.equal(added.title, "Three");
+  assert.equal(tabApp.domain.addTab(value, added), true);
+  assert.equal(tabApp.domain.addTab(value, added), false);
+  assert.match(serialize(), /## C\n\n# Three\n\n#Backlog/);
+  tabApp.domain.removeTab(value, added);
+  assert.equal(serialize(), tabSource);
+
+  assert.equal(tabApp.domain.renameTab(value, value.tabs[0], "First"), true);
+  assert.equal(tabApp.domain.renameTab(value, value.tabs[0], "First"), false);
+  tabApp.domain.renameTab(value, value.tabs[0], "One");
+
+  assert.equal(tabApp.domain.moveTab(value, 2, 0), true);
+  assert.equal(serialize(), "# P\n\n# Two\n\n## B\n\n## C\n\n# One\n\n## A\n\n#Ignored\n# Hidden\n\n## H\n\n#Backlog\n## Backlog");
+  tabApp.domain.moveTab(value, 0, 2);
+  assert.equal(serialize(), tabSource);
+
+  assert.equal(tabApp.domain.canRemoveTab(value), true);
+  assert.equal(tabApp.domain.canRemoveTab(tabApp.markdown.parse("# P\n\n# One\n\n#Ignored\n# Hidden")), false);
+  const removed = tabApp.domain.removeTab(value, value.tabs[2]);
+  assert.deepEqual(Array.from(removed.features, (/** @type {any} */ item) => [item.feature.title, item.index]), [["B", 2], ["C", 3]]);
+  assert.equal(serialize(), "# P\n\n# One\n\n## A\n\n#Ignored\n# Hidden\n\n## H\n\n#Backlog\n## Backlog");
+  tabApp.domain.restoreTab(value, removed);
+  assert.equal(serialize(), tabSource);
+});
+
+test("the first named tab takes every feature of a file without tabs and can be reverted", () => {
+  const source = "# P\n\n## A\n\n## B\n\n#Backlog\n## Backlog";
+  const value = tabApp.markdown.parse(source);
+  const first = tabApp.domain.createTab("Now");
+  assert.equal(tabApp.domain.startTabs(value, first), true);
+  tabApp.domain.addTab(value, tabApp.domain.createTab("Next"));
+  assert.equal(tabApp.domain.startTabs(value, tabApp.domain.createTab("Again")), false);
+  assert.equal(tabApp.markdown.serialize(value), "# P\n\n# Now\n\n## A\n\n## B\n\n# Next\n\n#Backlog\n## Backlog");
+  assert.equal(tabApp.domain.canRemoveTab(value), true);
+  tabApp.domain.removeTab(value, value.tabs[1]);
+  assert.equal(tabApp.domain.canRemoveTab(value), false);
+  assert.equal(value.tabs[0], first);
+  assert.equal(tabApp.domain.endTabs(value), true);
+  assert.equal(tabApp.markdown.serialize(value), source);
+});
+
+test("a feature moves to the end of another tab, drops a conflicting pin, and returns to its place", () => {
+  const value = tabApp.markdown.parse("# P\n\n# One\n\n#Pinned\n## A\n\n## B\n\n# Two\n\n#Pinned\n## C\n\n#Backlog\n## Backlog");
+  const source = tabApp.markdown.serialize(value);
+  const moved = tabApp.domain.moveFeatureToTab(value, 0, value.tabs[1]);
+  assert.equal(moved.index, 2);
+  assert.equal(tabApp.markdown.serialize(value), "# P\n\n# One\n\n## B\n\n# Two\n\n#Pinned\n## C\n\n## A\n\n#Backlog\n## Backlog");
+  assert.equal(tabApp.domain.moveFeatureToTab(value, 2, value.tabs[1]), null);
+  assert.equal(tabApp.domain.returnFeatureToTab(value, moved), true);
+  assert.equal(tabApp.markdown.serialize(value), source);
 });

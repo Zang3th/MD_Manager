@@ -54,16 +54,16 @@ test("recent entries persist the last valid feature-card width per file", async 
   assert.equal((await files.recent())[0].featureWidth, 540);
 });
 
-test("recent entries persist the project title and archive view options and keep them when omitted", async () => {
+test("recent entries persist the project title, archive view options, and last tab and keep them when omitted", async () => {
   const { files } = loadFiles();
   const handle = fakes.fileSystem().fileHandle("Project.md");
 
   const initial = await files.remember(handle, "Project");
-  assert.deepEqual([initial.projectTitle, initial.showArchived, initial.showDone], ["Project", false, false]);
-  await files.remember(handle, "", 460, { showArchived: true });
+  assert.deepEqual([initial.projectTitle, initial.showArchived, initial.showDone, initial.tab], ["Project", false, false, ""]);
+  await files.remember(handle, "", 460, { showArchived: true, tab: "2026" });
   await files.remember(handle, "Project", 460, { showDone: true });
   const kept = await files.remember(handle);
-  assert.deepEqual([kept.projectTitle, kept.showArchived, kept.showDone], ["Project", true, true]);
+  assert.deepEqual([kept.projectTitle, kept.showArchived, kept.showDone, kept.tab], ["Project", true, true, "2026"]);
   await files.remember(handle, "Project", 460, { showArchived: false, showDone: false });
   const [stored] = await files.recent();
   assert.deepEqual([stored.showArchived, stored.showDone, stored.featureWidth], [false, false, 460]);

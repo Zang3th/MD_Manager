@@ -1,4 +1,4 @@
-import { dates, markdown as markdownText } from "@zang3th/md-libs/core";
+import { markdown as markdownText } from "@zang3th/md-libs/core";
 
 window.MDManager = window.MDManager || {};
 
@@ -11,6 +11,13 @@ window.MDManager = window.MDManager || {};
     throw error;
   }
 
+  // Files in the format before tabs fail with the replacement named instead of being misread.
+  const oldMarkerMessages = {
+    archive: "#Archive sections are no longer supported. Mark archived features with #Archived.",
+    pin: "#Pin is no longer supported. Use #Pinned.",
+    ignore: "#Ignore is no longer supported. Use #Ignored."
+  };
+
   /** @param {string} markdown */
   function validate(markdown) {
     if (!markdown.trim()) formatError("File contains no Markdown content.");
@@ -20,27 +27,15 @@ window.MDManager = window.MDManager || {};
     const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
     let projectHeading = 0;
     let hasFeature = false;
-    let archiveTitlePending = false;
     lines.forEach((line, index) => {
       if (/^#{1,4}\s*$/.test(line)) formatError("Heading has no title.", index + 1);
-      if (/^\s*#Archive\s*$/i.test(line)) {
-        archiveTitlePending = true;
-        return;
-      }
+      const oldMarker = line.match(/^\s*#(Archive|Pin|Ignore)\s*$/i);
+      if (oldMarker) formatError(oldMarkerMessages[/** @type {"archive" | "pin" | "ignore"} */ (oldMarker[1].toLowerCase())], index + 1);
       const heading = line.match(/^(#{1,3})\s+(.+?)\s*#*\s*$/);
-      if (!heading) {
-        if (line.trim()) archiveTitlePending = false;
-        return;
-      }
+      if (!heading) return;
       const level = heading[1].length;
-      if (level === 1 && archiveTitlePending) {
-        archiveTitlePending = false;
-        return;
-      }
-      archiveTitlePending = false;
       if (level === 1) {
         projectHeading += 1;
-        if (projectHeading > 1) formatError("Second project title found.", index + 1);
       } else if (level === 2) {
         if (!projectHeading) formatError("Feature heading appears before project title.", index + 1);
         hasFeature = true;
@@ -180,16 +175,24 @@ window.MDManager = window.MDManager || {};
     const newline = markdown.includes("\r\n") ? "\r\n" : "\n";
     const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
     /** @type {MDProject} */
-    const project = { title: "Untitled Project", newline, beforeFeatures: [], features: [], warnings: [], hasArchive: false, archiveTitle: "Archive" };
+    const project = { title: "Untitled Project", newline, beforeFeatures: [], features: [], tabs: [], warnings: [] };
     /** @type {MDFeature | null} */
     let feature = null;
     /** @type {MDTask | null} */
     let task = null;
+    /** @type {MDFeature | null} */
+    let backlog = null;
+    /** @type {MDTab | null} */
+    let tab = null;
+    let hasTitle = false;
+    /** Line of the first feature outside a tab, which is an error once the file has tabs. */
+    let untabbedFeatureLine = 0;
     /** @type {"version" | "date" | "info" | "warn" | null} */
     let featureMetadata = null;
+    /** @type {{lineNumber: number, name: string} | null} Pending #Backlog or #Archived, which must stand directly before a feature heading. */
+    let pendingKind = null;
     let pendingBacklog = false;
-    let inArchive = false;
-    let archiveTitlePending = false;
+    let pendingArchived = false;
     let pendingIgnore = false;
     /** @type {{lineNumber: number} | null} */
     let pendingPin = null;
@@ -197,35 +200,31 @@ window.MDManager = window.MDManager || {};
     let hasPinnedFeature = false;
     /** @type {Map<MDFeature, number>} */
     const archivedFeatureLines = new Map();
+    const misplacedPin = "#Pinned is only supported directly before a feature heading and was ignored.";
+    const misplacedKind = () => {
+      const marker = /** @type {{lineNumber: number, name: string}} */ (pendingKind);
+      formatError(`${marker.name} must stand directly before a feature heading.`, marker.lineNumber);
+    };
 
     for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
       const line = lines[lineIndex];
-      if (/^\s*#Ignore\s*$/i.test(line)) {
+      if (/^\s*#Ignored\s*$/i.test(line)) {
         pendingIgnore = true;
         continue;
       }
       if (/^\s*#Backlog\s*$/i.test(line)) {
-        if (inArchive) formatError("#Backlog cannot appear after the #Archive section has begun.", lineIndex + 1);
         pendingBacklog = true;
+        pendingKind = { lineNumber: lineIndex + 1, name: "#Backlog" };
         continue;
       }
-      if (/^\s*#Archive\s*$/i.test(line)) {
-        if (inArchive) formatError("File contains multiple #Archive sections.", lineIndex + 1);
-        if (pendingPin) project.warnings.push({ lineNumber: pendingPin.lineNumber, message: "#Pin is only supported directly before a feature heading and was ignored." });
-        project.hasArchive = true;
-        inArchive = true;
-        archiveTitlePending = true;
-        feature = null;
-        task = null;
-        featureMetadata = null;
-        pendingBacklog = false;
-        pendingIgnore = false;
-        pendingPin = null;
+      if (/^\s*#Archived\s*$/i.test(line)) {
+        pendingArchived = true;
+        pendingKind = { lineNumber: lineIndex + 1, name: "#Archived" };
         continue;
       }
-      if (/^\s*#Pin\s*$/i.test(line)) {
+      if (/^\s*#Pinned\s*$/i.test(line)) {
         pinCount++;
-        if (pinCount === 2) project.warnings.push({ lineNumber: lineIndex + 1, message: "File contains multiple #Pin tags. Only the first pinned feature is used." });
+        if (pinCount === 2) project.warnings.push({ lineNumber: lineIndex + 1, message: `${tab ? `Tab "${tab.title}"` : "File"} contains multiple #Pinned tags. Only the first pinned feature is used.` });
         if (!pendingPin) pendingPin = { lineNumber: lineIndex + 1 };
         continue;
       }
@@ -233,31 +232,45 @@ window.MDManager = window.MDManager || {};
       if (heading) {
         const level = heading[1].length;
         const title = heading[2].trim();
-        if (level === 1 && inArchive && archiveTitlePending) {
-          project.archiveTitle = title;
-          archiveTitlePending = false;
-          continue;
-        }
-        archiveTitlePending = false;
-        const pinned = level === 2 && Boolean(pendingPin) && !pendingBacklog && !inArchive && !hasPinnedFeature;
-        if (pendingPin && level !== 2) project.warnings.push({ lineNumber: pendingPin.lineNumber, message: "#Pin is only supported directly before a feature heading and was ignored." });
-        if (pendingPin && level === 2 && pendingBacklog) project.warnings.push({ lineNumber: pendingPin.lineNumber, message: "#Pin cannot be used on the backlog and was ignored." });
-        if (pendingPin && level === 2 && inArchive) project.warnings.push({ lineNumber: pendingPin.lineNumber, message: "#Pin cannot be used on an archived feature and was ignored." });
-        if (level === 1) {
+        if (pendingKind && level !== 2) misplacedKind();
+        if (level === 2 && backlog) formatError(pendingBacklog ? "File contains more than one backlog." : "The backlog must be the last feature in the file.", lineIndex + 1);
+        if (level === 2 && pendingBacklog && pendingArchived) formatError("The backlog cannot be archived.", lineIndex + 1);
+        const pinned = level === 2 && Boolean(pendingPin) && !pendingBacklog && !pendingArchived && !hasPinnedFeature;
+        if (pendingPin && level !== 2) project.warnings.push({ lineNumber: pendingPin.lineNumber, message: misplacedPin });
+        if (pendingPin && level === 2 && pendingBacklog) project.warnings.push({ lineNumber: pendingPin.lineNumber, message: "#Pinned cannot be used on the backlog and was ignored." });
+        if (pendingPin && level === 2 && pendingArchived) project.warnings.push({ lineNumber: pendingPin.lineNumber, message: "#Pinned cannot be used on an archived feature and was ignored." });
+        if (level === 1 && !hasTitle) {
           project.title = title;
           project.beforeFeatures.push(line);
+          hasTitle = true;
           pendingIgnore = false;
+        } else if (level === 1) {
+          if (backlog) formatError("The backlog must follow the last tab.", lineIndex + 1);
+          if (untabbedFeatureLine) formatError("Once the file has tabs, every feature must stand inside a tab.", untabbedFeatureLine);
+          if (project.tabs.some(item => item.title === title)) formatError(`Tab "${title}" appears more than once.`, lineIndex + 1);
+          tab = { title, ignored: pendingIgnore };
+          project.tabs.push(tab);
+          feature = null;
+          task = null;
+          featureMetadata = null;
+          pendingIgnore = false;
+          pinCount = 0;
+          hasPinnedFeature = false;
         } else if (level === 2) {
-          feature = { title, headerLines: [], version: "", dates: [], notes: [], tasks: [], isBacklog: pendingBacklog, isArchived: inArchive, isPinned: pinned, ignored: pendingIgnore };
+          feature = { title, headerLines: [], version: "", dates: [], notes: [], tasks: [], isBacklog: pendingBacklog, isArchived: pendingArchived, isPinned: pinned, ignored: pendingIgnore, tab: pendingBacklog ? null : tab };
+          if (!pendingBacklog && !tab && !untabbedFeatureLine) untabbedFeatureLine = lineIndex + 1;
           project.features.push(feature);
-          if (inArchive) archivedFeatureLines.set(feature, lineIndex + 1);
+          if (pendingArchived) archivedFeatureLines.set(feature, lineIndex + 1);
+          if (pendingBacklog) backlog = feature;
           if (pinned) hasPinnedFeature = true;
           task = null;
           featureMetadata = null;
+          pendingKind = null;
           pendingBacklog = false;
+          pendingArchived = false;
           pendingIgnore = false;
-        } else if (level === 3 && inArchive && !feature) {
-          formatError("Individual tasks are not allowed directly in the #Archive section. Archive complete features instead.", lineIndex + 1);
+        } else if (level === 3 && !feature) {
+          formatError("Task heading appears before feature heading.", lineIndex + 1);
         } else if (level === 3 && feature) {
           task = { title, lines: [], ignored: pendingIgnore };
           feature.tasks.push(task);
@@ -268,18 +281,15 @@ window.MDManager = window.MDManager || {};
         continue;
       }
 
-      if (pendingBacklog && line.trim()) pendingBacklog = false;
+      if (pendingKind && line.trim()) misplacedKind();
       if (pendingPin && line.trim()) {
-        project.warnings.push({ lineNumber: pendingPin.lineNumber, message: "#Pin is only supported directly before a feature heading and was ignored." });
+        project.warnings.push({ lineNumber: pendingPin.lineNumber, message: misplacedPin });
         pendingPin = null;
       }
 
-      if (inArchive && !feature && line.trim()) {
-        archiveTitlePending = false;
-        formatError("Only complete feature cards are allowed in the #Archive section.", lineIndex + 1);
-      }
       if (task) task.lines.push(line);
       else if (feature) {
+        if (feature.isBacklog && line.trim()) formatError("The backlog cannot contain #Info, #Warn, #Version, #Date, or text before its first task.", lineIndex + 1);
         feature.headerLines.push(line);
         const metadataMarker = line.match(/^\s*#(Version|Date|Info|Warn)\s*$/i);
         if (metadataMarker) {
@@ -304,9 +314,12 @@ window.MDManager = window.MDManager || {};
         } else if (line.trim()) {
           featureMetadata = null;
         }
+      } else if (tab) {
+        if (line.trim()) formatError("A tab cannot contain text, #Info, #Warn, #Version, or #Date before its first feature.", lineIndex + 1);
       } else project.beforeFeatures.push(line);
     }
-    if (pendingPin) project.warnings.push({ lineNumber: pendingPin.lineNumber, message: "#Pin is only supported directly before a feature heading and was ignored." });
+    if (pendingKind) misplacedKind();
+    if (pendingPin) project.warnings.push({ lineNumber: pendingPin.lineNumber, message: misplacedPin });
     for (const item of project.features) {
       item.headerLines = composeFeatureLines(featureEditorFields(item.headerLines));
       for (const itemTask of item.tasks) itemTask.lines = composeTaskLines(taskEditorFields(itemTask.lines));
@@ -317,11 +330,6 @@ window.MDManager = window.MDManager || {};
         formatError(`Archived feature "${archivedFeature.title}" is not 100% complete.`, archivedFeatureLines.get(archivedFeature));
       }
     }
-    project.features = [
-      ...project.features.filter(feature => !feature.isBacklog && !feature.isArchived),
-      ...project.features.filter(feature => feature.isBacklog),
-      ...project.features.filter(feature => feature.isArchived)
-    ];
     return project;
   }
 
@@ -394,34 +402,19 @@ window.MDManager = window.MDManager || {};
     });
   }
 
-  /** @param {MDFeature} feature */
-  function archiveSortKey(feature) {
-    const version = feature.version?.trim().match(/^v?(\d+(?:\.\d+)*)(?:[-+].*)?$/i);
-    if (version) return { kind: 0, parts: version[1].split(".").map(Number), value: 0 };
-    const date = feature.dates?.map(range => archiveDateValue(range.from)).find(value => value !== null);
-    if (date !== undefined) return { kind: 1, parts: [], value: date };
-    return { kind: 2, parts: [], value: 0 };
-  }
-
-  /** @param {string} value @returns {number | null} */
-  function archiveDateValue(value) {
-    return dates.parse(value)?.time ?? null;
-  }
-
-  /** @param {MDFeature} left @param {MDFeature} right */
-  function compareArchivedFeatures(left, right) {
-    const a = archiveSortKey(left);
-    const b = archiveSortKey(right);
-    if (a.kind !== b.kind) return a.kind - b.kind;
-    if (a.kind === 0) {
-      const length = Math.max(a.parts.length, b.parts.length);
-      for (let index = 0; index < length; index++) {
-        const difference = (a.parts[index] || 0) - (b.parts[index] || 0);
-        if (difference) return difference;
+  /** @param {string[]} lines @param {MDFeature[]} features */
+  function writeFeatures(lines, features) {
+    for (const feature of features) {
+      if (feature.isArchived) lines.push("#Archived");
+      else if (feature.isBacklog) lines.push("#Backlog");
+      if (feature.isPinned && !feature.isBacklog && !feature.isArchived) lines.push("#Pinned");
+      if (feature.ignored) lines.push("#Ignored");
+      lines.push(`## ${feature.title}`, ...composeFeatureLines(featureEditorFields(feature.headerLines)));
+      for (const task of feature.tasks) {
+        if (task.ignored) lines.push("#Ignored");
+        lines.push(`### ${task.title}`, ...serializeTaskLines(task, composeTaskLines(taskEditorFields(task.lines))));
       }
-      return 0;
     }
-    return a.value - b.value;
   }
 
   /** @param {MDProject} project @returns {string} */
@@ -429,32 +422,24 @@ window.MDManager = window.MDManager || {};
     const lines = project.beforeFeatures.slice();
     const titleIndex = lines.findIndex(line => /^#\s+/.test(line));
     if (titleIndex >= 0) lines[titleIndex] = `# ${project.title}`;
-    const regularFeatures = project.features.filter(feature => !feature.isBacklog && !feature.isArchived);
-    const backlogFeatures = project.features.filter(feature => feature.isBacklog);
-    const archivedFeatures = project.features.filter(feature => feature.isArchived).sort(compareArchivedFeatures);
-    const orderedFeatures = [...regularFeatures, ...backlogFeatures];
-    for (const feature of orderedFeatures) {
-      if (feature.isBacklog) lines.push("#Backlog");
-      if (feature.isPinned && !feature.isBacklog) lines.push("#Pin");
-      if (feature.ignored) lines.push("#Ignore");
-      lines.push(`## ${feature.title}`, ...composeFeatureLines(featureEditorFields(feature.headerLines)));
-      for (const task of feature.tasks) {
-        if (task.ignored) lines.push("#Ignore");
-        lines.push(`### ${task.title}`, ...serializeTaskLines(task, composeTaskLines(taskEditorFields(task.lines))));
-      }
+    // File order is canonical: features without a tab, then every tab with its features, empty ones
+    // included, then the backlog.
+    /** @type {Map<MDTab | null, MDFeature[]>} */
+    const groups = new Map([[null, []], ...project.tabs.map(tab => /** @type {[MDTab, MDFeature[]]} */ ([tab, []]))]);
+    /** @type {MDFeature[]} */
+    const backlogs = [];
+    for (const feature of project.features) {
+      if (feature.isBacklog) backlogs.push(feature);
+      else /** @type {MDFeature[]} */ (groups.get(feature.tab || null)).push(feature);
     }
-    if (project.hasArchive || archivedFeatures.length) {
-      lines.push("#Archive");
-      lines.push(`# ${project.archiveTitle || "Archive"}`);
-      for (const feature of archivedFeatures) {
-        if (feature.ignored) lines.push("#Ignore");
-        lines.push(`## ${feature.title}`, ...composeFeatureLines(featureEditorFields(feature.headerLines)));
-        for (const task of feature.tasks) {
-          if (task.ignored) lines.push("#Ignore");
-          lines.push(`### ${task.title}`, ...serializeTaskLines(task, composeTaskLines(taskEditorFields(task.lines))));
-        }
+    for (const [tab, features] of groups) {
+      if (tab) {
+        if (tab.ignored) lines.push("#Ignored");
+        lines.push(`# ${tab.title}`);
       }
+      writeFeatures(lines, features);
     }
+    writeFeatures(lines, backlogs);
     const cleaned = lines;
     let lastContentIndex = cleaned.length - 1;
     while (lastContentIndex >= 0 && !cleaned[lastContentIndex].trim()) lastContentIndex--;
@@ -463,10 +448,10 @@ window.MDManager = window.MDManager || {};
       const line = cleaned[index];
       const heading = /^#{1,3}\s+/.test(line);
       const label = /^####\s+.+?\s*#*\s*$/.test(line);
-      const featureMarker = /^\s*#(?:Backlog|Archive|Pin)\s*$/i.test(line);
+      const featureMarker = /^\s*#(?:Backlog|Archived|Pinned|Ignored)\s*$/i.test(line);
       if (featureMarker) {
         while (normalized.at(-1)?.trim() === "") normalized.pop();
-        if (normalized.length && !/^#(?:Backlog|Archive|Pin)$/i.test(normalized.at(-1)?.trim() || "")) normalized.push("");
+        if (normalized.length && !/^#(?:Backlog|Archived|Pinned|Ignored)$/i.test(normalized.at(-1)?.trim() || "")) normalized.push("");
         normalized.push(line);
         continue;
       }
@@ -476,7 +461,7 @@ window.MDManager = window.MDManager || {};
       }
 
       while (normalized.at(-1)?.trim() === "") normalized.pop();
-      if (normalized.length && !/^#(?:Backlog|Archive|Pin|Ignore)$/i.test(normalized.at(-1)?.trim() || "")) normalized.push("");
+      if (normalized.length && !/^#(?:Backlog|Archived|Pinned|Ignored)$/i.test(normalized.at(-1)?.trim() || "")) normalized.push("");
       normalized.push(line);
 
       while (cleaned[index + 1]?.trim() === "") index++;

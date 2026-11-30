@@ -34,14 +34,7 @@ const fixture = `# Statistics Project
 ### Done task
 - [x] ~one~
 
-#Backlog
-## Backlog
-### Later
-- [ ] pending
-
-#Archive
-# Archive
-
+#Archived
 ## Archived feature
 #Date
 - 2026-02-01 - 2026-02-03
@@ -50,11 +43,17 @@ const fixture = `# Statistics Project
 - [x] ~two~
 - [x] ~three~
 
+#Archived
 ## Longer feature
 #Date
 - 2026-03-01 - 2026-03-17
 ### Done task
-- [x] ~one~`;
+- [x] ~one~
+
+#Backlog
+## Backlog
+### Later
+- [ ] pending`;
 
 /** @param {import("@playwright/test").Page} page @param {string} [markdown] @param {boolean} [disk] */
 async function openFixture(page, markdown = fixture, disk = false) {
@@ -114,24 +113,24 @@ test("statistics expands from its actions menu, summarizes the matrix as tiles a
   await openStatistics(page);
   await expect(page.locator(".statistics-kpi-label")).toHaveText(["Features completed", "Todos done", "Average duration"]);
   await expect(page.locator(".statistics-kpi-value")).toHaveText(["6/ 7", "92%", "6.5days"]);
-  await expect(page.locator(".statistics-kpi-note")).toHaveText(["2 archived · 4 done", "11 of 12 · backlog excluded", "Shortest 3 daysLongest 17 days"]);
+  await expect(page.locator(".statistics-kpi-note")).toHaveText(["2 archived · 4 done", "11 of 12", "Shortest 3 daysLongest 17 days"]);
   await expect(page.locator(".statistics-duration-ends>span")).toHaveText(["Shortest 3 days", "Longest 17 days"]);
   expect(await page.locator(".statistics-duration-strip i").evaluateAll(marks => marks.map(mark => `${mark.className}:${(/** @type {HTMLElement} */ (mark)).style.left}`))).toEqual(["statistics-duration-dot:0%", "statistics-duration-dot:100%", "statistics-duration-mean:25%"]);
   await expect(page.locator(".statistics-section-heading h3")).toHaveCount(0);
   expect(await page.locator(".statistics-section").evaluateAll(sections => sections.map(section => section.getAttribute("aria-label")))).toEqual(["Status", "Feature duration"]);
   expect(await page.locator(".statistics-kpi").evaluateAll(tiles => tiles.map(tile => [getComputedStyle(tile).backgroundColor, getComputedStyle(tile).boxShadow]))).toEqual(Array(3).fill(["rgba(0, 0, 0, 0)", "none"]));
-  await expect(page.locator(".statistics-legend li")).toHaveText(["Archive", "Done", "Active", "Open", "Backlog"]);
+  await expect(page.locator(".statistics-legend li")).toHaveText(["Archive", "Done", "Active", "Open"]);
   await expect(page.locator(".statistics-status-label")).toHaveText(["Features", "Tasks", "Todos"]);
-  await expect(page.locator(".statistics-status-total")).toHaveText(["7", "8", "13"]);
+  await expect(page.locator(".statistics-status-total")).toHaveText(["7", "7", "12"]);
   expect(await page.locator(".statistics-bar").evaluateAll(bars => bars.map(bar => bar.getAttribute("aria-label")))).toEqual([
     "Features: 2 archive, 4 done, 1 active, 0 open",
-    "Tasks: 2 archive, 4 done, 1 active, 0 open, 1 backlog",
-    "Todos: 4 archive, 7 done, 1 active, 0 open, 1 backlog"
+    "Tasks: 2 archive, 4 done, 1 active, 0 open",
+    "Todos: 4 archive, 7 done, 1 active, 0 open"
   ]);
   expect(await page.locator(".statistics-bar").evaluateAll(bars => bars.map(bar => Array.from(bar.children, segment => `${segment.getAttribute("data-state")}:${segment.textContent}`)))).toEqual([
     ["archive:2", "done:4", "active:1"],
-    ["archive:2", "done:4", "active:1", "backlog:1"],
-    ["archive:4", "done:7", "active:1", "backlog:1"]
+    ["archive:2", "done:4", "active:1"],
+    ["archive:4", "done:7", "active:1"]
   ]);
   await expect(page.locator(".statistics-excluded")).toHaveText("2 features without valid dates");
   expect(await page.locator(".statistics-status,.statistics-duration,.statistics-chart").evaluateAll(sections => sections.map(section => [getComputedStyle(section).borderTopWidth, getComputedStyle(section).backgroundColor]))).toEqual([["0px", "rgba(0, 0, 0, 0)"], ["0px", "rgba(0, 0, 0, 0)"], ["0px", "rgba(0, 0, 0, 0)"], ["0px", "rgba(0, 0, 0, 0)"]]);

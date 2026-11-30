@@ -20,7 +20,7 @@ test("rejects Markdown that cannot be interpreted safely", () => {
     "plain text without a project title",
     "## Feature\n# Project",
     "# Project\n### Orphan task",
-    "# First\n# Second",
+    "# P\n## Feature\n# Tab",
     "# Project\ntext\u0000after"
   ];
   for (const source of invalid) {
@@ -214,8 +214,8 @@ test("feature metadata preserves multiple European two-digit date ranges", () =>
   ]);
 });
 
-test("Ignore preserves but hides the following feature or task", () => {
-  const source = "# P\n\n#Ignore\n## Hidden Feature\n### Child\n- [ ] hidden\n\n## Visible Feature\n#Ignore\n### Hidden Task\n- [ ] hidden\n\n### Visible Task\n- [ ] shown";
+test("Ignored preserves but hides the following feature or task", () => {
+  const source = "# P\n\n#Ignored\n## Hidden Feature\n### Child\n- [ ] hidden\n\n## Visible Feature\n#Ignored\n### Hidden Task\n- [ ] hidden\n\n### Visible Task\n- [ ] shown";
   const project = markdown.parse(source);
   assert.equal(project.features[0].ignored, true);
   assert.equal(project.features[1].ignored, false);
@@ -224,39 +224,42 @@ test("Ignore preserves but hides the following feature or task", () => {
   const reparsed = markdown.parse(markdown.serialize(project));
   assert.equal(reparsed.features[0].ignored, true);
   assert.equal(reparsed.features[1].tasks[0].ignored, true);
-  assert.equal((markdown.serialize(project).match(/#Ignore/g) || []).length, 2);
+  assert.equal((markdown.serialize(project).match(/#Ignored/g) || []).length, 2);
 });
 
-test("only the first #Pin is used and duplicate pins produce a warning", () => {
-  const project = markdown.parse("# P\n\n#Pin\n## First\n### A\n- [ ] one\n\n#Pin\n## Second\n### B\n- [ ] two");
+test("only the first #Pinned is used and duplicate pins produce a warning", () => {
+  const project = markdown.parse("# P\n\n#Pinned\n## First\n### A\n- [ ] one\n\n#Pinned\n## Second\n### B\n- [ ] two");
   assert.equal(project.features[0].isPinned, true);
   assert.equal(project.features[1].isPinned, false);
   assert.equal(project.warnings.length, 1);
-  assert.match(project.warnings[0].message, /multiple #Pin tags/i);
+  assert.match(project.warnings[0].message, /multiple #Pinned tags/i);
   const serialized = markdown.serialize(project);
-  assert.equal((serialized.match(/^#Pin$/gm) || []).length, 1);
-  assert.match(serialized, /#Pin\n## First/);
+  assert.equal((serialized.match(/^#Pinned$/gm) || []).length, 1);
+  assert.match(serialized, /#Pinned\n## First/);
 });
 
-test("#Pin outside feature level is ignored with a warning", () => {
-  const project = markdown.parse("# P\n\n## Feature\n#Pin\n### Task\n- [ ] work");
+test("#Pinned outside feature level is ignored with a warning", () => {
+  const project = markdown.parse("# P\n\n## Feature\n#Pinned\n### Task\n- [ ] work");
   assert.equal(project.features[0].isPinned, false);
   assert.equal(project.warnings.length, 1);
   assert.match(project.warnings[0].message, /only supported directly before a feature heading/i);
-  assert.doesNotMatch(markdown.serialize(project), /#Pin/);
+  assert.doesNotMatch(markdown.serialize(project), /#Pinned/);
 });
 
-test("#Pin cannot pin the backlog or be serialized on it", () => {
-  const parsed = markdown.parse("# P\n\n#Backlog\n#Pin\n## Later\n### Task\n- [ ] work");
-  assert.equal(parsed.features[0].isBacklog, true);
+test("#Pinned cannot pin the backlog or an archived feature, or be serialized on them", () => {
+  const parsed = markdown.parse("# P\n\n#Archived\n#Pinned\n## Done\n### Task\n- [x] ~work~\n\n#Backlog\n#Pinned\n## Later\n### Task\n- [ ] work");
   assert.equal(parsed.features[0].isPinned, false);
-  assert.match(parsed.warnings[0].message, /cannot be used on the backlog/i);
-  parsed.features[0].isPinned = true;
-  assert.doesNotMatch(markdown.serialize(parsed), /#Pin/);
+  assert.equal(parsed.features[1].isPinned, false);
+  const messages = Array.from(parsed.warnings, (/** @type {any} */ warning) => warning.message).join("\n");
+  assert.match(messages, /cannot be used on an archived feature/i);
+  assert.match(messages, /cannot be used on the backlog/i);
+  parsed.features.forEach((/** @type {any} */ feature) => { feature.isPinned = true; });
+  assert.doesNotMatch(markdown.serialize(parsed), /#Pinned/);
 });
 
-test("serialization preserves newline style, orders backlog last, and normalizes todos", () => {
-  const value = markdown.parse("# P\r\n\r\n#Backlog\r\n## Later\r\n### T\r\n  + old\r\n* [x] done\r\n- open\r\n#Info\r\n- parent\r\n  + nested\r\n\r\n## Now\r\n### Work\r\n- [x] complete");
+test("serialization preserves newline style, keeps the backlog last, and normalizes todos", () => {
+  const value = markdown.parse("# P\r\n\r\n## Now\r\n### Work\r\n- [x] complete\r\n\r\n#Backlog\r\n## Later\r\n### T\r\n  + old\r\n* [x] done\r\n- open\r\n#Info\r\n- parent\r\n  + nested");
+  value.features.reverse();
   const output = markdown.serialize(value);
   assert.ok(output.includes("\r\n"));
   assert.ok(output.indexOf("## Now") < output.indexOf("#Backlog"));
@@ -268,64 +271,90 @@ test("serialization preserves newline style, orders backlog last, and normalizes
   assert.match(output, /^- \[x\] ~complete~$/m);
 });
 
-test("archive is optional, may be empty, and round-trips complete features at the end", () => {
-  const omitted = markdown.parse("# P\n\n## Current");
-  assert.equal(omitted.hasArchive, false);
-  assert.doesNotMatch(markdown.serialize(omitted), /#Archive/);
-
-  const empty = markdown.parse("# P\n\n#Archive\n");
-  assert.equal(empty.hasArchive, true);
-  assert.match(markdown.serialize(empty), /#Archive\n# Archive$/);
-
-  const source = "# P\n\n#Archive\n# Finished work\n## Archived\n#Info\n- retained\n### Child\n- [x] done";
+test("archived features keep their position in the file and canonical marker order", () => {
+  const source = "# P\n\n## Late\n#Version\n- 2.0.0\n### Work\n- [ ] open\n\n#Ignored\n#Archived\n## Early\n#Version\n- 1.0.0\n### Done\n- [x] ~done~\n\n#Archived\n## Middle\n### Done\n- [x] ~done~\n\n## Last\n### Work\n- [ ] open";
   const project = markdown.parse(source);
-  assert.equal(project.archiveTitle, "Finished work");
-  assert.equal(project.features[0].isArchived, true);
-  assert.equal(project.features[0].tasks[0].title, "Child");
-  assert.deepEqual(Array.from(project.features[0].tasks[0].lines), ["- [x] done"]);
-  assert.equal(markdown.parse(markdown.serialize(project)).features[0].isArchived, true);
-});
-
-test("backlog and archive tags define behavior independently of their display names", () => {
-  const project = markdown.parse("# P\n\n#Backlog\n## Later queue\n### Deferred\n- [ ] pending\n\n#Archive\n# Finished history\n\n## Shipped release\n### Done\n- [x] complete");
-  const backlog = project.features.find((/** @type {any} */ feature) => feature.isBacklog);
-  const archived = project.features.find((/** @type {any} */ feature) => feature.isArchived);
-  assert.equal(backlog.title, "Later queue");
-  assert.equal(archived.title, "Shipped release");
-  assert.equal(project.archiveTitle, "Finished history");
-  assert.match(markdown.serialize(project), /#Backlog\n## Later queue[\s\S]+#Archive\n# Finished history[\s\S]+## Shipped release/);
-});
-
-test("docs/Roadmap.md uses the supported tagged archive section shape", () => {
-  const source = fs.readFileSync(path.join(__dirname, "../../docs/Roadmap.md"), "utf8");
-  const project = markdown.parse(source);
-  assert.equal(project.features.find((/** @type {any} */ feature) => feature.isBacklog).title, "Backlog");
-  assert.equal(project.archiveTitle, "Archive");
-  assert.equal(project.features.find((/** @type {any} */ feature) => feature.isArchived).title, "Prototyp");
-});
-
-test("archive serialization sorts versions, then ISO or European dates by calendar, then missing metadata", () => {
-  // 31.12.27 sorts after 2028-04-01 as text, so only parsed dates put it first.
-  const project = markdown.parse("# P\n\n#Archive\n## Unknown\n### U\n- [x] u\n## Date Late\n#Date\n- 2028-04-01\n### Done\n- [x] done\n## Version Ten\n#Version\n- 10.0.0\n### Done\n- [x] done\n## Date Early\n#Date\n- 31.12.27\n### Done\n- [x] done\n## Version Two\n#Version\n- 2.0.0\n### Done\n- [x] done");
+  assert.deepEqual(Array.from(project.features, (/** @type {any} */ feature) => [feature.title, feature.isArchived, feature.ignored]), [["Late", false, false], ["Early", true, true], ["Middle", true, false], ["Last", false, false]]);
   const output = markdown.serialize(project);
-  const titles = Array.from(output.matchAll(/^## (.+)$/gm), match => match[1]);
-  assert.deepEqual(titles, ["Version Two", "Version Ten", "Date Early", "Date Late", "Unknown"]);
-  assert.ok(output.indexOf("#Archive") > output.indexOf("# P"));
+  assert.deepEqual(Array.from(output.matchAll(/^## (.+)$/gm), match => match[1]), ["Late", "Early", "Middle", "Last"]);
+  assert.match(output, /#Archived\n#Ignored\n## Early/);
+  assert.equal(markdown.serialize(markdown.parse(output)), output);
 });
 
-test("archive rejects individual tasks and sections following it", () => {
-  assert.throws(
-    () => markdown.parse("# P\n\n## Current\n### Work\n- [ ] open\n\n#Archive\n### Orphan\n- [ ] forbidden"),
-    error => isMarkdownError(error, /individual tasks/i)
-  );
-  assert.throws(
-    () => markdown.parse("# P\n\n#Archive\n\n#Backlog\n## Later"),
-    error => isMarkdownError(error, /cannot appear after/i)
-  );
-  assert.throws(
-    () => markdown.parse("# P\n\n#Archive\n## Incomplete\n### Open\n- [ ] pending"),
-    error => isMarkdownError(error, /not 100% complete/i)
-  );
+test("archive and backlog markers define behavior independently of display names", () => {
+  const project = markdown.parse("# P\n\n#Archived\n## Shipped release\n### Done\n- [x] complete\n\n#Backlog\n## Later queue\n### Deferred\n- [ ] pending");
+  assert.equal(project.features.find((/** @type {any} */ feature) => feature.isBacklog).title, "Later queue");
+  assert.equal(project.features.find((/** @type {any} */ feature) => feature.isArchived).title, "Shipped release");
+});
+
+test("format errors name the line of archive, backlog, and marker violations", () => {
+  /** @type {Array<[string, RegExp, number]>} */
+  const cases = [
+    ["# P\n\n#Archived\n## Incomplete\n### Open\n- [ ] pending", /not 100% complete/i, 4],
+    ["# P\n\n#Backlog\n## A\n\n#Backlog\n## B", /more than one backlog/i, 7],
+    ["# P\n\n#Backlog\n## Later\n\n## After", /must be the last feature/i, 6],
+    ["# P\n\n#Backlog\n#Archived\n## Later\n### Done\n- [x] done", /backlog cannot be archived/i, 5],
+    ["# P\n\n#Backlog\n## Later\n#Info\n- note\n### Task", /backlog cannot contain/i, 5],
+    ["# P\n\n#Backlog\n## Later\ntext\n### Task", /backlog cannot contain/i, 5],
+    ["# P\n\n## F\n#Archived\n### Task\n- [x] done", /#Archived must stand directly before a feature heading/i, 4],
+    ["# P\n\n#Backlog\ntext\n## Later", /#Backlog must stand directly before a feature heading/i, 3],
+    ["# P\n\n## F\n\n#Archived", /#Archived must stand directly before a feature heading/i, 5]
+  ];
+  for (const [source, message, lineNumber] of cases) {
+    assert.throws(() => markdown.parse(source), (/** @type {any} */ error) => isMarkdownError(error, message) && error.lineNumber === lineNumber, source);
+  }
+});
+
+test("files in the old format fail with an error that names the replacement", () => {
+  /** @type {Array<[string, RegExp, number]>} */
+  const cases = [
+    ["# P\n\n## F\n\n#Archive\n# Archive\n## Done", /#Archive sections are no longer supported\. Mark archived features with #Archived\./, 5],
+    ["# P\n\n#Pin\n## F", /#Pin is no longer supported\. Use #Pinned\./, 3],
+    ["# P\n\n## F\n#ignore\n### T", /#Ignore is no longer supported\. Use #Ignored\./, 4]
+  ];
+  for (const [source, message, lineNumber] of cases) {
+    assert.throws(() => markdown.parse(source), (/** @type {any} */ error) => isMarkdownError(error, message) && error.lineNumber === lineNumber, source);
+  }
+});
+
+test("further level-one headings start tabs that keep their features, empty and ignored tabs included", () => {
+  const source = "# P\n\n# One\n\n## A\n\n### Task\n\n- [ ] a\n\n#Ignored\n# Hidden\n\n## B\n\n# Empty\n\n#Backlog\n## Backlog\n\n### Later\n\n- [ ] later";
+  const project = markdown.parse(source);
+  assert.deepEqual(Array.from(project.tabs, (/** @type {any} */ tab) => [tab.title, tab.ignored]), [["One", false], ["Hidden", true], ["Empty", false]]);
+  assert.deepEqual(Array.from(project.features, (/** @type {any} */ feature) => [feature.title, feature.tab?.title ?? null]), [["A", "One"], ["B", "Hidden"], ["Backlog", null]]);
+  const output = markdown.serialize(project);
+  assert.equal(output, source);
+  project.features.reverse();
+  assert.equal(markdown.serialize(project), source);
+});
+
+test("tab format errors name their line", () => {
+  /** @type {Array<[string, RegExp, number]>} */
+  const cases = [
+    ["# P\n\n# One\n## A\n\n# One\n## B", /Tab "One" appears more than once/, 6],
+    ["# P\n\n# One\ntext\n## A", /tab cannot contain text/i, 4],
+    ["# P\n\n# One\n#Info\n- note\n## A", /tab cannot contain text/i, 4],
+    ["# P\n\n## Loose\n\n# One\n## A", /every feature must stand inside a tab/i, 3],
+    ["# P\n\n# One\n## A\n\n#Backlog\n## Backlog\n\n# Two", /backlog must follow the last tab/i, 9],
+    ["# P\n\n# One\n## A\n\n# Two\n### Orphan", /Task heading appears before feature heading/i, 7]
+  ];
+  for (const [source, message, lineNumber] of cases) {
+    assert.throws(() => markdown.parse(source), (/** @type {any} */ error) => isMarkdownError(error, message) && error.lineNumber === lineNumber, source);
+  }
+});
+
+test("#Pinned is unique per tab and duplicates warn with the tab name", () => {
+  const project = markdown.parse("# P\n\n# One\n#Pinned\n## A\n#Pinned\n## B\n\n# Two\n#Pinned\n## C");
+  assert.deepEqual(Array.from(project.features, (/** @type {any} */ feature) => Boolean(feature.isPinned)), [true, false, true]);
+  assert.equal(project.warnings.length, 1);
+  assert.match(project.warnings[0].message, /^Tab "One" contains multiple #Pinned tags/);
+});
+
+test("docs/Roadmap.md opens in the current format", () => {
+  const project = markdown.parse(fs.readFileSync(path.join(__dirname, "../../docs/Roadmap.md"), "utf8"));
+  assert.equal(project.warnings.length, 0);
+  assert.equal(project.features.at(-1).isBacklog, true);
+  assert.equal(project.features.find((/** @type {any} */ feature) => feature.isArchived).title, "Prototyp");
 });
 
 test("data/parsing/Layout.md is the parsing golden file and round-trips without losing information", () => {
@@ -339,13 +368,15 @@ test("data/parsing/Layout.md is the parsing golden file and round-trips without 
   const regularFeatures = first.features.filter((/** @type {any} */ feature) => !feature.isBacklog && !feature.isArchived);
   const backlog = first.features.find((/** @type {any} */ feature) => feature.isBacklog);
   const archivedFeatures = first.features.filter((/** @type {any} */ feature) => feature.isArchived);
-  assert.equal(regularFeatures.length, 5);
+  assert.equal(regularFeatures.length, 7);
   assert.equal(backlog.tasks.length, 3);
-  assert.equal(first.hasArchive, true);
-  assert.equal(first.archiveTitle, "Archive");
+  assert.equal(backlog.headerLines.length, 0);
   assert.equal(first.newline, "\n");
   assert.doesNotMatch(serialized, /\r\n/);
-  assert.deepEqual(Array.from(archivedFeatures, feature => feature.title), ["Archived Version Fixture", "Archived Date Fixture", "Archived Ignored Fixture", "Archived Metadata-free Fixture"]);
+  assert.deepEqual(Array.from(first.features, (/** @type {any} */ feature) => feature.title), ["Archived Version Fixture", "Archived Date Fixture", "Archived Ignored Fixture", "Foundation Complete", "Editor Experience", "Archived Metadata-free Fixture", "Release Validation", "Hidden Feature Fixture", "Empty Feature Fixture", "Planned Follow-up", "Experimental Prototype", "Backlog"]);
+  assert.deepEqual(Array.from(first.tabs, (/** @type {any} */ tab) => [tab.title, tab.ignored]), [["Current Cycle", false], ["Next Cycle", false], ["Hidden Experiments", true], ["Empty Cycle", false]]);
+  assert.deepEqual(Array.from(first.features, (/** @type {any} */ feature) => feature.tab?.title ?? null), [...Array(9).fill("Current Cycle"), "Next Cycle", "Hidden Experiments", null]);
+  assert.match(serialized, /- \[ \] Plan the next lorem ipsum cycle\n\n#Ignored\n# Hidden Experiments\n/);
   assert.equal(archivedFeatures[0].version, "0.8.0");
   assert.equal(archivedFeatures[1].dates[0].from, "2025-10-01");
   assert.equal(archivedFeatures[2].ignored, true);
@@ -364,10 +395,10 @@ test("data/parsing/Layout.md is the parsing golden file and round-trips without 
   assert.match(source, /\[reference URL\]\(https:\/\/example\.com\/bootstrap\)/);
   assert.match(source, /- \[x\] ~Create the canonical local folders~/);
   assert.match(source, /#Info[\s\S]+#Warn/);
-  for (const tag of ["#Pin", "#Ignore", "#Backlog", "#Archive", "#Version", "#Date", "#Info", "#Warn"]) {
+  for (const tag of ["#Pinned", "#Ignored", "#Backlog", "#Archived", "#Version", "#Date", "#Info", "#Warn"]) {
     assert.match(source, new RegExp(`^${tag}$`, "m"));
   }
-  assert.match(serialized, /#Archive[\s\S]+Archived Metadata-free Fixture[\s\S]*$/);
+  assert.match(serialized, /#Backlog\n## Backlog[\s\S]*$/);
   assert.deepEqual(second, first);
   assert.equal(serializedAgain, serialized);
   assert.deepEqual(third, second);

@@ -40,7 +40,7 @@ function fixture(t) {
   write(root, ".github/workflows/verify.yml", "workflow_call:\npermissions:\n  contents: read\n# ubuntu-latest windows-latest macos-latest\n- run: node tools/check-harness.js\n- run: npm ci\n- run: npm run verify\n");
   write(root, ".github/workflows/visual-baselines.yml", "- run: npm ci\n- run: npm run build\n- run: npx playwright test --update-snapshots=all\n");
   write(root, "docs/work/current.md", "# Current Work\n\n_No active work item._\n");
-  write(root, "data/parsing/Layout.md", ["# Layout", "#Pin", "#Ignore", "#Backlog", "#Archive", "#Version", "#Date", "#Info", "#Warn"].join("\n"));
+  write(root, "data/parsing/Layout.md", ["# Layout", "#Pinned", "#Ignored", "#Backlog", "#Archived", "#Version", "#Date", "#Info", "#Warn"].join("\n"));
   for (const platform of ["linux", "win32", "darwin"]) {
     for (const name of PLATFORM_BASELINE_NAMES) write(root, `tests/e2e/snapshots/${platform}/${name}`, "");
   }

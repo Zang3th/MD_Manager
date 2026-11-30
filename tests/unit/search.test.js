@@ -95,11 +95,13 @@ test("inline Markdown is stripped from searched and displayed text", () => {
   assert.deepEqual(titles(searchIndex, "code"), ["Insert code without moving the caret"]);
 });
 
-test("ignored features and tasks never reach the index", () => {
+test("ignored tabs, features, and tasks never reach the index", () => {
   const items = indexOf([
     "# Project",
     "",
-    "#Ignore",
+    "# Shown",
+    "",
+    "#Ignored",
     "## Hidden feature",
     "",
     "### Hidden task",
@@ -107,12 +109,17 @@ test("ignored features and tasks never reach the index", () => {
     "",
     "## Visible feature",
     "",
-    "#Ignore",
+    "#Ignored",
     "### Ignored task",
     "- [ ] Ignored todo",
     "",
     "### Visible task",
-    "- [ ] Visible todo"
+    "- [ ] Visible todo",
+    "",
+    "#Ignored",
+    "# Hidden tab",
+    "",
+    "## Hidden tab feature"
   ].join("\n")).items;
 
   assert.deepEqual(Array.from(items, (/** @type {any} */ item) => item.text), ["Visible feature", "Visible task", "Visible todo"]);

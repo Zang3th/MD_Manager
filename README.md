@@ -8,12 +8,13 @@
 MD_Manager is an interactive, fully local Markdown project workspace for Git, automation, and AI agents.<br>
 Plan visually while keeping your project data open, portable, and human-readable.
 
-![MD_Manager workspace in Gruvbox Dark and Light](res/screenshots/modified/project1-workspace_v090.png)
+![MD_Manager workspace in Gruvbox Dark and Light](res/screenshots/modified/project1-workspace.png)
 
 ## Key features
 
 - Visual planning in a focused workspace. Optimized for both landscape and portrait monitors.
 - Releases, tasks, todos and a backlog.
+- Tabs that split one project file into sections with their own workspace and archive.
 - Archive timeline with swimlane visualization, including ranges and paused periods.
 - Progress tracking and statistics via metadata.
 - Drag and drop, copy and paste, and keyboard controls.
@@ -25,8 +26,8 @@ Plan visually while keeping your project data open, portable, and human-readable
 
 <table>
   <tr>
-    <td width="50%"><img src="res/screenshots/source/project2-task-editor-light_v090.png" alt="Task editor in Gruvbox Light"></td>
-    <td width="50%"><img src="res/screenshots/source/project2-archive-dark_v090.png" alt="Archive timeline in Gruvbox Dark"></td>
+    <td width="50%"><img src="res/screenshots/source/project2-task-editor-light.png" alt="Task editor in Gruvbox Light"></td>
+    <td width="50%"><img src="res/screenshots/source/project2-archive-dark.png" alt="Archive timeline in Gruvbox Dark"></td>
   </tr>
   <tr>
     <td align="center">Editing dialog</td>
@@ -60,20 +61,28 @@ The document base structure is:
 
 ```text
 # Project
-└── ## Feature
-    └── ### Task
-        ├── #### Grouping
-        └── - [ ] Todo
+└── # Tab (optional)
+    └── ## Feature
+        └── ### Task
+            ├── #### Grouping
+            └── - [ ] Todo
 ```
+
+Format rules:
+
+- The first level-one heading is the project title; every further one starts a tab. Tab titles are unique, and a tab holds only features.
+- Files without tab headings form one implicit tab. Once a file has tabs, every feature must stand inside one.
+- Tags stand directly above the heading they apply to and are saved in the order `#Archived` or `#Backlog`, then `#Pinned`, then `#Ignored`.
+- The file order is canonical; saving never reorders features. Each tab has its own archive.
 
 Supported tags:
 
 - `#Version` and `#Date` define release metadata.
 - `#Info` and `#Warn` add contextual notes to features and tasks.
-- `#Ignore` preserves the following feature or task in Markdown while hiding it from the application.
-- `#Archive` start the archive section. Only finished features can be archived.
-- `#Backlog` starts the backlog section. Only tasks can be put in the backlog.
-- `#Pin` marks a single feature for fast navigation and highlighting.
+- `#Ignored` preserves the following tab, feature, or task in Markdown while hiding it from the application.
+- `#Archived` marks a finished feature as archived. The feature must be fully done and keeps its position in the file.
+- `#Backlog` marks the global backlog, the last feature of the file after the last tab. It holds only tasks, with no notes or metadata of its own.
+- `#Pinned` marks one feature per tab for fast navigation and highlighting.
 
 Supported formatting:
 
@@ -145,7 +154,8 @@ CI executes the complete pipeline on Windows, Linux, and macOS.
     </tr>
   </thead>
   <tbody>
-    <tr><td>master</td><td>28.11.2026</td><td>602</td><td>738</td><td>5,483</td><td>269</td><td>See <a href="https://github.com/Zang3th/MD_Manager/blob/master/docs/Roadmap.md">roadmap</a></td></tr>
+    <tr><td>master</td><td>30.11.2026</td><td>644</td><td>793</td><td>5,857</td><td>281</td><td>See <a href="https://github.com/Zang3th/MD_Manager/blob/master/docs/Roadmap.md">roadmap</a></td></tr>
+    <tr><td><a href="https://github.com/Zang3th/MD_Manager/releases/tag/v1.0.0">v1.0.0</a></td><td>30.11.2026</td><td>644</td><td>793</td><td>5,857</td><td>281</td><td>MD_Libs as application core, tabs</td></tr>
     <tr><td><a href="https://github.com/Zang3th/MD_Manager/releases/tag/v0.9.0">v0.9.0</a></td><td>05.10.2026</td><td>609</td><td>707</td><td>5,947</td><td>289</td><td>Archive swimlanes, statistics charts</td></tr>
     <tr><td><a href="https://github.com/Zang3th/MD_Manager/releases/tag/v0.8.0">v0.8.0</a></td><td>15.08.2026</td><td>600</td><td>557</td><td>5,332</td><td>234</td><td>Timeline improvements, workspace search</td></tr>
     <tr><td><a href="https://github.com/Zang3th/MD_Manager/releases/tag/v0.7.1">v0.7.1</a></td><td>12.08.2026</td><td>557</td><td>474</td><td>4,322</td><td>166</td><td>Feature pinning, archive timeline</td></tr>

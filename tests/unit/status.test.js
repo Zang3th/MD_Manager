@@ -19,7 +19,7 @@ test("counts aggregates item states", () => {
   assert.equal(counts.open, 2);
 });
 
-test("statistics separates regular work from backlog totals", () => {
+test("statistics count regular and archived work and leave the backlog out", () => {
   const features = [
     { tasks: [{ entries: [{ checked: true }] }, { entries: [{ checked: false }] }] },
     { isBacklog: true, tasks: [{ entries: [{ checked: false }, { checked: false }] }] },
@@ -29,7 +29,8 @@ test("statistics separates regular work from backlog totals", () => {
   assert.equal(statistics.features.done, 0);
   assert.equal(statistics.tasks.done, 1);
   assert.equal(statistics.entries.open, 1);
-  assert.equal(statistics.entries.backlog, 2);
+  assert.deepEqual(Object.keys(statistics.entries).sort(), ["active", "archive", "done", "open"]);
+  assert.deepEqual(Object.keys(statistics.features).sort(), ["active", "archive", "done", "open"]);
   assert.equal(statistics.features.archive, 1);
   assert.equal(statistics.tasks.archive, 1);
   assert.equal(statistics.entries.archive, 1);
@@ -55,7 +56,7 @@ test("active todos count the open todos of the active features", () => {
   assert.equal(noneActive.entries.active, 0);
 });
 
-test("overview splits todo states into disjoint segments and derives completion without backlog", () => {
+test("overview splits todo states into disjoint segments and derives completion without the backlog", () => {
   const features = [
     { tasks: [{ entries: [{ checked: true }, { checked: true }] }] },
     { tasks: [{ entries: [{ checked: true }, { checked: false }, { checked: false }] }] },
@@ -64,15 +65,15 @@ test("overview splits todo states into disjoint segments and derives completion 
     { isArchived: true, tasks: [{ entries: [{ checked: true }] }] }
   ];
   const result = status.overview(status.statistics(features, (/** @type {any} */ task) => task.entries));
-  assert.deepEqual({ ...result.features }, { archive: 1, done: 1, active: 1, open: 1, backlog: 0, total: 4 });
-  assert.deepEqual({ ...result.tasks }, { archive: 1, done: 1, active: 1, open: 1, backlog: 1, total: 5 });
-  assert.deepEqual({ ...result.entries }, { archive: 1, done: 3, active: 2, open: 1, backlog: 2, total: 9 });
+  assert.deepEqual({ ...result.features }, { archive: 1, done: 1, active: 1, open: 1, total: 4 });
+  assert.deepEqual({ ...result.tasks }, { archive: 1, done: 1, active: 1, open: 1, total: 4 });
+  assert.deepEqual({ ...result.entries }, { archive: 1, done: 3, active: 2, open: 1, total: 7 });
   assert.equal(result.completedFeatures, 2);
   assert.equal(result.doneTodos, 4);
   assert.equal(result.plannedTodos, 7);
   assert.equal(result.todoPercentage, 57);
   const empty = status.overview(status.statistics([], () => []));
-  assert.deepEqual({ ...empty.entries }, { archive: 0, done: 0, active: 0, open: 0, backlog: 0, total: 0 });
+  assert.deepEqual({ ...empty.entries }, { archive: 0, done: 0, active: 0, open: 0, total: 0 });
   assert.equal(empty.plannedTodos, 0);
   assert.equal(empty.todoPercentage, 0);
   const almost = status.overview(status.statistics([{ tasks: [{ entries: [...Array.from({ length: 199 }, () => ({ checked: true })), { checked: false }] }] }], (/** @type {any} */ task) => task.entries));

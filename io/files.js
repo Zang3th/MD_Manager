@@ -32,7 +32,7 @@ window.MDManager = window.MDManager || {};
     return /** @type {Promise<MDRecentFile[]>} */ (recentFiles().list());
   }
 
-  /** @param {MDFileHandle} handle @param {string} [projectTitle] @param {number} [featureWidth] @param {MDViewOptions} [options] @returns {Promise<MDRecentFile>} */
+  /** @param {MDFileHandle} handle @param {string} [projectTitle] @param {number} [featureWidth] @param {MDRememberedView} [options] @returns {Promise<MDRecentFile>} */
   function remember(handle, projectTitle, featureWidth, options = {}) {
     return /** @type {Promise<MDRecentFile>} */ (recentFiles().remember(/** @type {any} */ (handle), existing => {
       const selectedFeatureWidth = [380, 460, 540].includes(featureWidth || 0) ? featureWidth : existing?.featureWidth;
@@ -40,7 +40,8 @@ window.MDManager = window.MDManager || {};
         projectTitle: projectTitle || existing?.projectTitle || "",
         ...(selectedFeatureWidth ? { featureWidth: /** @type {380 | 460 | 540} */ (selectedFeatureWidth) } : {}),
         showArchived: options.showArchived ?? existing?.showArchived ?? false,
-        showDone: options.showDone ?? existing?.showDone ?? false
+        showDone: options.showDone ?? existing?.showDone ?? false,
+        tab: options.tab ?? existing?.tab ?? ""
       };
     }));
   }

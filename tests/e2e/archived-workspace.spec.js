@@ -2,11 +2,30 @@ const { test, expect, appUrl } = require("./fixtures");
 
 const source = `# Project
 
+#Archived
+## First
+#Version
+- 1.0.0
+#Date
+- 2026-01-01 - 2026-01-10
+### Base
+- [x] ~base~
+
 ## Open
 #Version
 - 2.0.0
 ### Work
 - [ ] todo
+
+#Archived
+## Second
+#Version
+- 1.1.0
+#Date
+- 2026-02-01
+### Shipped
+- [x] ~shipped~
+- [x] ~polished~
 
 ## Ready
 #Version
@@ -20,26 +39,6 @@ const source = `# Project
 ## Backlog
 ### Later
 - [ ] later
-
-#Archive
-# Archive
-
-## Second
-#Version
-- 1.1.0
-#Date
-- 2026-02-01
-### Shipped
-- [x] ~shipped~
-- [x] ~polished~
-
-## First
-#Version
-- 1.0.0
-#Date
-- 2026-01-01 - 2026-01-10
-### Base
-- [x] ~base~
 `;
 
 /** @param {import("@playwright/test").Page} page @param {string} [markdown] */
@@ -71,7 +70,7 @@ async function openFeatureActions(feature) {
 
 const workspaceTitles = "#content > .release .release-title";
 
-test("archived features stay hidden by default and appear first in archive order with a divider", async ({ page }) => {
+test("archived features stay hidden by default and appear at their position in the file", async ({ page }) => {
   await open(page);
   await expect(page.locator(workspaceTitles)).toHaveText(["Open", "Ready"]);
   await page.locator("#toggleViewMenu").click();
@@ -81,16 +80,14 @@ test("archived features stay hidden by default and appear first in archive order
 
   await expect(page.locator("#toggleArchived")).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("#content > .release.archived")).toHaveCount(2);
-  await expect(page.locator(workspaceTitles)).toHaveText(["First", "Second", "Open", "Ready"]);
-  const order = await page.locator("#content > *").evaluateAll(nodes => nodes.map(node => node.classList.contains("archived-divider") ? "divider" : node.querySelector(".release-title")?.textContent));
-  expect(order).toEqual(["First", "Second", "divider", "Open", "Ready"]);
+  await expect(page.locator("#content > *")).toHaveCount(4);
+  await expect(page.locator(workspaceTitles)).toHaveText(["First", "Open", "Second", "Ready"]);
   await expect(page.locator("#saveFile")).toHaveAttribute("aria-label", "Saved");
   await expect(page.locator("#undoChange")).toBeDisabled();
-  expect(await page.evaluate(() => /** @type {any} */ (window).__remembered.at(-1))).toEqual({ showArchived: true, showDone: false });
+  expect(await page.evaluate(() => /** @type {any} */ (window).__remembered.at(-1))).toEqual({ showArchived: true, showDone: false, tab: "" });
 
   await toggle(page, "#toggleArchived");
   await expect(page.locator("#content > .release.archived")).toHaveCount(0);
-  await expect(page.locator(".archived-divider")).toHaveCount(0);
 });
 
 test("archived cards use the archive blue, a hatched surface, and a watermark", async ({ page }) => {
@@ -157,14 +154,14 @@ test("archived cards are read only and offer only Unarchive", async ({ page }) =
   if (!header || !target) throw new Error("missing card geometry");
   await page.mouse.move(header.x + 20, header.y + 12);
   await page.mouse.down();
-  await page.mouse.move(target.x + target.width - 10, target.y + 12, { steps: 12 });
+  await page.mouse.move(target.x + 10, target.y + 12, { steps: 12 });
   await page.mouse.up();
-  await expect(page.locator(workspaceTitles)).toHaveText(["First", "Second", "Open", "Ready"]);
+  await expect(page.locator(workspaceTitles)).toHaveText(["First", "Open", "Second", "Ready"]);
   await expect(page.locator("#undoChange")).toBeDisabled();
   await expect(card.locator(".card")).toHaveAttribute("aria-expanded", "true");
 });
 
-test("regular features stop at the start of the regular block when dragged towards archived cards", async ({ page }) => {
+test("regular features move past archived cards, which count as their neighbors", async ({ page }) => {
   await open(page);
   await toggle(page, "#toggleArchived");
   const header = await page.locator("#content > .release", { hasText: "Ready" }).locator(".release-header").boundingBox();
@@ -174,13 +171,15 @@ test("regular features stop at the start of the regular block when dragged towar
   await page.mouse.down();
   await page.mouse.move(target.x + 10, target.y + 12, { steps: 12 });
   await page.mouse.up();
-  await expect(page.locator(workspaceTitles)).toHaveText(["First", "Second", "Ready", "Open"]);
+  await expect(page.locator(workspaceTitles)).toHaveText(["First", "Ready", "Open", "Second"]);
   await expect(page.locator("#content > .release.archived")).toHaveCount(2);
+  await toggle(page, "#toggleArchived");
+  await expect(page.locator(workspaceTitles)).toHaveText(["Ready", "Open"]);
   await page.locator("#undoChange").click();
-  await expect(page.locator(workspaceTitles)).toHaveText(["First", "Second", "Open", "Ready"]);
+  await expect(page.locator(workspaceTitles)).toHaveText(["Open", "Ready"]);
 });
 
-test("Unarchive moves the card into the regular features and undo restores it with its expansion", async ({ page }) => {
+test("Unarchive keeps the card at its position and undo restores it with its expansion", async ({ page }) => {
   await open(page);
   await toggle(page, "#toggleArchived");
   const first = page.locator("#content > .release[data-feature]", { hasText: "First" });
@@ -190,7 +189,7 @@ test("Unarchive moves the card into the regular features and undo restores it wi
   await first.locator("[data-feature-action='unarchive']").click();
 
   await expect(page.locator("#content > .release.archived")).toHaveCount(1);
-  await expect(page.locator(workspaceTitles)).toHaveText(["Second", "Open", "First", "Ready"]);
+  await expect(page.locator(workspaceTitles)).toHaveText(["First", "Open", "Second", "Ready"]);
   await expect(first).not.toHaveClass(/archived/);
   await expect(first.locator(".card")).toHaveAttribute("aria-expanded", "true");
   await expect(first.locator(".add-task-btn")).toHaveCount(1);
@@ -198,71 +197,41 @@ test("Unarchive moves the card into the regular features and undo restores it wi
   await expect(page.locator("#content > .release", { hasText: "Ready" }).locator(".card")).toHaveAttribute("aria-expanded", "false");
 
   await page.locator("#undoChange").click();
-  await expect(page.locator(workspaceTitles)).toHaveText(["First", "Second", "Open", "Ready"]);
+  await expect(page.locator(workspaceTitles)).toHaveText(["First", "Open", "Second", "Ready"]);
   await expect(page.locator("#content > .release.archived", { hasText: "First" }).locator(".card")).toHaveAttribute("aria-expanded", "true");
 });
 
-test("archiving a feature while archived cards are shown carries its expansion into the archived block", async ({ page }) => {
+test("archiving a feature while archived cards are shown keeps its position and expansion", async ({ page }) => {
   await open(page);
   await toggle(page, "#toggleArchived");
   const ready = page.locator("#content > .release", { hasText: "Ready" });
   await ready.locator(".card-header").click();
   await openFeatureActions(ready);
   await ready.locator("[data-feature-action='archive']").click();
-  await expect(page.locator(workspaceTitles)).toHaveText(["First", "Second", "Ready", "Open"]);
+  await expect(page.locator(workspaceTitles)).toHaveText(["First", "Open", "Second", "Ready"]);
+  await expect(page.locator("#content > .release.archived")).toHaveCount(3);
   await expect(page.locator("#content > .release.archived", { hasText: "Ready" }).locator(".card")).toHaveAttribute("aria-expanded", "true");
   await expect(page.locator("#content > .release.archived", { hasText: "Second" }).locator(".card")).toHaveAttribute("aria-expanded", "false");
 });
 
-test("toggling archived cards keeps the regular features in place and shows the divider completely", async ({ page }) => {
+test("toggling archived cards keeps the regular feature in view in place", async ({ page }) => {
   await page.setViewportSize({ width: 600, height: 700 });
   await open(page);
   const open_ = page.locator("#content > .release", { hasText: "Open" });
   const before = await open_.evaluate(node => node.getBoundingClientRect().left);
   await toggle(page, "#toggleArchived");
-  const divider = page.locator("#content > .archived-divider");
-  // At the start of the regular features the divider is revealed instead of being cut off, which
-  // moves the regular features right by exactly the divider and its gap.
-  const shift = await divider.evaluate(node => node.getBoundingClientRect().width + parseFloat(getComputedStyle(node).marginLeft) + parseFloat(getComputedStyle(node).marginRight) + parseFloat(getComputedStyle(/** @type {Element} */ (node.parentElement)).columnGap));
-  await expect.poll(() => open_.evaluate(node => node.getBoundingClientRect().left)).toBeCloseTo(before + shift, 0);
-  const edges = await divider.evaluate(node => ({ left: node.getBoundingClientRect().left, content: /** @type {Element} */ (node.parentElement).getBoundingClientRect().left }));
-  expect(edges.left).toBeGreaterThanOrEqual(edges.content);
+  await expect(page.locator("#content > .release.archived")).toHaveCount(2);
+  await expect.poll(() => open_.evaluate(node => node.getBoundingClientRect().left)).toBeCloseTo(before, 0);
   expect(await page.locator("#content").evaluate(node => node.scrollLeft)).toBeGreaterThan(0);
   await toggle(page, "#toggleArchived");
   await expect.poll(() => open_.evaluate(node => node.getBoundingClientRect().left)).toBeCloseTo(before, 0);
 
-  // Scrolled further into the regular features, the view stays exactly where it was.
+  // Scrolled further into the regular features, the feature in view stays exactly where it was.
   const ready = page.locator("#content > .release", { hasText: "Ready" });
   await page.locator("#content").evaluate(node => { node.scrollLeft = node.scrollWidth; });
   const readyBefore = await ready.evaluate(node => node.getBoundingClientRect().left);
   await toggle(page, "#toggleArchived");
   await expect.poll(() => ready.evaluate(node => node.getBoundingClientRect().left)).toBeCloseTo(readyBefore, 0);
-});
-
-test("the divider is a continuous rounded archive-blue line aligned with the cards", async ({ page }) => {
-  await open(page);
-  await toggle(page, "#toggleArchived");
-  const divider = page.locator("#content > .archived-divider");
-  await expect(divider).toBeVisible();
-  await expect(divider.locator("*")).toHaveCount(0);
-  const look = await divider.evaluate(node => {
-    const probe = document.createElement("span");
-    probe.style.color = "var(--link)";
-    document.body.append(probe);
-    const link = getComputedStyle(probe).color;
-    probe.remove();
-    const style = getComputedStyle(node);
-    const bounds = node.getBoundingClientRect();
-    const content = /** @type {HTMLElement} */ (node.parentElement);
-    const area = content.getBoundingClientRect();
-    const card = /** @type {Element} */ (content.querySelector(".release")).getBoundingClientRect();
-    return { link, color: style.backgroundColor, image: style.backgroundImage, radius: parseFloat(style.borderTopLeftRadius), width: bounds.width, top: bounds.top - area.top, bottom: area.bottom - bounds.bottom - (content.offsetHeight - content.clientHeight), cardTop: card.top };
-  });
-  expect(look.color).toBe(look.link);
-  expect(look.image).toBe("none");
-  expect(look.radius).toBeGreaterThanOrEqual(look.width / 2);
-  expect(look.top).toBeCloseTo(look.bottom, 1);
-  expect(await divider.evaluate(node => node.getBoundingClientRect().top)).toBeCloseTo(look.cardTop, 1);
 });
 
 test("search reveals archived hits in the Workspace while archived cards are shown", async ({ page }) => {
@@ -309,7 +278,7 @@ test("done lanes appear in the archive timeline in green and can be archived fro
   });
   expect(colors.done).toBe(colors.success);
   expect(colors.archived).toBe(colors.link);
-  expect(await page.evaluate(() => /** @type {any} */ (window).__remembered.at(-1))).toEqual({ showArchived: false, showDone: true });
+  expect(await page.evaluate(() => /** @type {any} */ (window).__remembered.at(-1))).toEqual({ showArchived: false, showDone: true, tab: "" });
 
   await lane.locator(".archive-feature-toggle").click();
   await expect(page.locator("#archiveFeaturePopover [data-unarchive-feature]")).toHaveCount(0);
@@ -342,7 +311,7 @@ test("done lanes appear in the archive timeline in green and can be archived fro
   await expect(page.locator(".archive-done-feature")).toHaveCount(1);
 });
 
-test("both options are restored from the matching recent file after reload", async ({ page }) => {
+test("both options and the last tab are restored from the matching recent file after reload", async ({ page }) => {
   await page.addInitScript(markdown => {
     const handle = {
       name: "Project.md",
@@ -367,7 +336,7 @@ test("both options are restored from the matching recent file after reload", asy
           },
           put(/** @type {any} */ next) {
             record = next;
-            window.name = JSON.stringify({ showArchived: next.showArchived, showDone: next.showDone });
+            window.name = JSON.stringify({ showArchived: next.showArchived, showDone: next.showDone, tab: next.tab });
             queueMicrotask(() => transaction.oncomplete());
           },
           delete() {}
@@ -381,18 +350,23 @@ test("both options are restored from the matching recent file after reload", asy
       queueMicrotask(() => request.onsuccess());
       return request;
     });
-  }, source);
+  }, source.replace("# Project\n\n", "# Project\n\n# One\n\n").replace("#Backlog", "# Two\n\n## Later Feature\n### Task\n- [ ] todo\n\n#Backlog"));
 
   await page.goto(appUrl);
   await page.locator(".recent-file-open").click();
+  await expect(page.locator("#projectTitle")).toHaveText("Project/One");
   await expect(page.locator("#content > .release.archived")).toHaveCount(0);
   await toggle(page, "#toggleArchived");
   await page.locator("#showArchiveView").click();
   await toggle(page, "#toggleDone");
-  await expect.poll(() => page.evaluate(() => window.name)).toBe(JSON.stringify({ showArchived: true, showDone: true }));
+  await page.keyboard.press("2");
+  await expect.poll(() => page.evaluate(() => window.name)).toBe(JSON.stringify({ showArchived: true, showDone: true, tab: "Two" }));
 
   await page.reload();
   await page.locator(".recent-file-open").click();
+  await expect(page.locator("#projectTitle")).toHaveText("Project/Two");
+  await page.keyboard.press("1");
+  await page.locator("#showWorkspaceView").click();
   await expect(page.locator("#content > .release.archived")).toHaveCount(2);
   await page.locator("#showArchiveView").click();
   await expect(page.locator(".archive-done-feature")).toHaveCount(1);
@@ -402,9 +376,9 @@ test("both options are restored from the matching recent file after reload", asy
 
 test("a done lane at the bottom opens its popover with the complete content instead of a squeezed scroll area", async ({ page }) => {
   await page.setViewportSize({ width: 1200, height: 800 });
-  const rows = Array.from({ length: 12 }, (_, index) => `## Archived ${index}\n#Version\n- 0.${index}.0\n#Date\n- 2026-01-${String(index + 1).padStart(2, "0")}\n### Done\n- [x] ~done~`).join("\n\n");
+  const rows = Array.from({ length: 12 }, (_, index) => `#Archived\n## Archived ${index}\n#Version\n- 0.${index}.0\n#Date\n- 2026-01-${String(index + 1).padStart(2, "0")}\n### Done\n- [x] ~done~`).join("\n\n");
   const tasks = Array.from({ length: 3 }, (_, index) => `### Task ${index}\n- [x] ~done~`).join("\n");
-  await open(page, `# Project\n\n## Latest\n#Version\n- 1.0.0\n#Date\n- 2026-03-01 - 2026-03-05\n${tasks}\n\n#Archive\n# Archive\n\n${rows}\n`);
+  await open(page, `# Project\n\n## Latest\n#Version\n- 1.0.0\n#Date\n- 2026-03-01 - 2026-03-05\n${tasks}\n\n${rows}\n`);
   await page.locator("#showArchiveView").click();
   await toggle(page, "#toggleDone");
   const label = page.locator(".archive-done-feature .archive-feature-toggle");

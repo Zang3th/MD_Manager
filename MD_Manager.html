@@ -281,6 +281,24 @@
         <circle cx="24" cy="24" r="2"/>
     </g>
 </symbol>
+    <symbol id="icon-feature" viewBox="0 0 32 32"
+     fill="none">
+    <path d="M9 4H23Q27 4 27 8V24Q27 28 23 28H9Q5 28 5 24V8Q5 4 9 4Z"
+          stroke="currentColor"
+          stroke-width="3.5"
+          stroke-linejoin="round"/>
+    <path d="M11 11H21M11 16.5H21M11 22H17"
+          stroke="currentColor"
+          stroke-width="3.5"
+          stroke-linecap="round"/>
+</symbol>
+    <symbol id="icon-tab" viewBox="0 0 32 32"
+     fill="none">
+    <path d="M4 11V8Q4 6 6 6H12L15 10H26Q28 10 28 12V24Q28 26 26 26H6Q4 26 4 24Z M4 14H28"
+          stroke="currentColor"
+          stroke-width="3.5"
+          stroke-linejoin="round"/>
+</symbol>
     <symbol id="icon-expand" viewBox="0 0 32 32" fill="none">
     <path d="M14 7H9a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5M19 7H25V13M25 7L15 17"
           stroke="currentColor"
@@ -315,11 +333,20 @@
     <div class="header-content">
       <button class="app-logo-mark" id="reloadApp" type="button" aria-label="Reload application"><img class="app-logo" src="res/logo/icon.svg" alt=""></button>
       <div class="header-left">
-        <h1 class="project-title" id="projectTitle">MD_Manager</h1>
+        <div class="title-menu">
+          <h1 class="project-title" id="projectTitle">MD_Manager</h1>
+          <div class="tab-switcher" id="tabSwitcher" role="dialog" aria-label="Tabs" hidden></div>
+        </div>
         <span class="app-version" id="appVersion"></span>
         <div class="file-controls">
           <div class="edit-tools">
-            <button class="btn control-btn icon-btn toolbar-icon-btn" id="addFeature" type="button" aria-label="New" data-tooltip="New feature" hidden><svg class="ui-icon" aria-hidden="true" viewBox="0 0 32 32"><use href="#icon-plus"></use></svg></button>
+            <div class="add-menu">
+              <button class="btn control-btn icon-btn toolbar-icon-btn" id="addFeature" type="button" aria-label="New" data-tooltip="New" aria-expanded="false" aria-controls="addOptions" hidden><svg class="ui-icon" aria-hidden="true" viewBox="0 0 32 32"><use href="#icon-plus"></use></svg></button>
+              <div class="feature-options add-options" id="addOptions" hidden>
+                <button class="feature-option" id="newFeature" type="button"><svg class="ui-icon" aria-hidden="true" viewBox="0 0 32 32"><use href="#icon-feature"></use></svg><span>New feature</span></button>
+                <button class="feature-option" id="newTab" type="button"><svg class="ui-icon" aria-hidden="true" viewBox="0 0 32 32"><use href="#icon-tab"></use></svg><span>New tab</span></button>
+              </div>
+            </div>
             <div class="undo-system-controls history-controls" id="undoSystemControls" hidden>
               <button class="btn control-btn icon-btn toolbar-icon-btn" id="undoChange" type="button" aria-label="Undo" data-tooltip="Undo" disabled><svg class="ui-icon" aria-hidden="true" viewBox="0 0 32 32"><use href="#icon-undo"></use></svg></button>
               <button class="btn control-btn icon-btn toolbar-icon-btn" id="redoChange" type="button" aria-label="Redo" data-tooltip="Redo" disabled><svg class="ui-icon" aria-hidden="true" viewBox="0 0 32 32"><use href="#icon-redo"></use></svg></button>
@@ -363,6 +390,7 @@
                     <div><dt>Jump to pinned feature</dt><dd><kbd>P</kbd></dd></div>
                     <div><dt>Toggle statistics</dt><dd><kbd>S</kbd></dd></div>
                     <div><dt>Search project</dt><dd><kbd>F</kbd></dd></div>
+                    <div><dt>Switch tab</dt><dd><kbd>1</kbd><span>–</span><kbd>9</kbd></dd></div>
                     <div><dt>Close or cancel</dt><dd><kbd>Esc</kbd></dd></div>
                   </dl>
                 </section>
@@ -372,6 +400,7 @@
                   <h4>Structure</h4>
                   <dl class="markdown-reference">
                     <div><dt><code># Project</code></dt><dd>Project title</dd></div>
+                    <div><dt><code># Tab</code></dt><dd>Every further one starts a tab</dd></div>
                     <div><dt><code>## Feature</code></dt><dd>Feature column</dd></div>
                     <div><dt><code>### Task</code></dt><dd>Task card</dd></div>
                     <div><dt><code>#### Label</code></dt><dd>Labeled todo group</dd></div>
@@ -379,9 +408,9 @@
                   </dl>
                   <h4>Feature tags</h4>
                   <dl class="markdown-reference">
-                    <div><dt><code class="help-tag">#Backlog</code></dt><dd>Begins backlog section</dd></div>
-                    <div><dt><code class="help-tag">#Archive</code></dt><dd>Begins archive section</dd></div>
-                    <div><dt><code class="help-tag">#Pin</code></dt><dd>Pins one feature</dd></div>
+                    <div><dt><code class="help-tag">#Backlog</code></dt><dd>Global backlog, always last</dd></div>
+                    <div><dt><code class="help-tag">#Archived</code></dt><dd>Archives a finished feature</dd></div>
+                    <div><dt><code class="help-tag">#Pinned</code></dt><dd>Pins one feature per tab</dd></div>
                   </dl>
                   <h5 class="help-subcategory">Metadata</h5>
                   <dl class="markdown-reference markdown-reference-nested">
@@ -392,7 +421,7 @@
                   <dl class="markdown-reference">
                     <div><dt><code class="help-tag help-tag-info">#Info</code></dt><dd>Informational note for a feature or task</dd></div>
                     <div><dt><code class="help-tag help-tag-warn">#Warn</code></dt><dd>Warning note for a feature or task</dd></div>
-                    <div><dt><code class="help-tag">#Ignore</code></dt><dd>Hides next feature or task</dd></div>
+                    <div><dt><code class="help-tag">#Ignored</code></dt><dd>Hides next tab, feature, or task</dd></div>
                   </dl>
                   <h4>Supported formatting</h4>
                   <p class="help-formatting">
@@ -594,6 +623,19 @@
           <button class="btn editor-cancel" id="cancelFeatureEditor" type="button">Cancel</button>
           <button class="btn editor-save" id="saveFeatureEditor" type="submit">Save</button>
         </div>
+      </footer>
+    </form>
+  </dialog>
+  <dialog class="tab-dialog" id="tabDialog" aria-labelledby="tabDialogTitle" tabindex="-1">
+    <form class="tab-dialog-form" id="tabDialogForm" method="dialog" spellcheck="false" novalidate>
+      <h2 class="tab-dialog-title" id="tabDialogTitle">New tab</h2>
+      <p class="tab-dialog-text" id="tabDialogText" hidden></p>
+      <label class="tab-dialog-field" id="tabDialogFirstField"><span id="tabDialogFirstLabel">Name</span><input id="tabDialogFirst" name="first" type="text" autocomplete="off"></label>
+      <label class="tab-dialog-field" id="tabDialogSecondField"><span id="tabDialogSecondLabel">Name</span><input id="tabDialogSecond" name="second" type="text" autocomplete="off"></label>
+      <p class="tab-dialog-error" id="tabDialogError" role="alert" hidden></p>
+      <footer class="task-editor-actions tab-dialog-actions">
+        <button class="btn editor-cancel" id="tabDialogCancel" type="button">Cancel</button>
+        <button class="btn editor-save tab-dialog-positive" id="tabDialogConfirm" type="submit">Create</button>
       </footer>
     </form>
   </dialog>
