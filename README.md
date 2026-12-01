@@ -154,7 +154,7 @@ CI executes the complete pipeline on Windows, Linux, and macOS.
     </tr>
   </thead>
   <tbody>
-    <tr><td>master</td><td>30.11.2026</td><td>644</td><td>793</td><td>5,857</td><td>281</td><td>See <a href="https://github.com/Zang3th/MD_Manager/blob/master/docs/Roadmap.md">roadmap</a></td></tr>
+    <tr><td>master</td><td>01.12.2026</td><td>644</td><td>795</td><td>5,870</td><td>281</td><td>See <a href="https://github.com/Zang3th/MD_Manager/blob/master/docs/Roadmap.md">roadmap</a></td></tr>
     <tr><td><a href="https://github.com/Zang3th/MD_Manager/releases/tag/v1.0.0">v1.0.0</a></td><td>30.11.2026</td><td>644</td><td>793</td><td>5,857</td><td>281</td><td>MD_Libs as application core, tabs</td></tr>
     <tr><td><a href="https://github.com/Zang3th/MD_Manager/releases/tag/v0.9.0">v0.9.0</a></td><td>05.10.2026</td><td>609</td><td>707</td><td>5,947</td><td>289</td><td>Archive swimlanes, statistics charts</td></tr>
     <tr><td><a href="https://github.com/Zang3th/MD_Manager/releases/tag/v0.8.0">v0.8.0</a></td><td>15.08.2026</td><td>600</td><td>557</td><td>5,332</td><td>234</td><td>Timeline improvements, workspace search</td></tr>

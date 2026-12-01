@@ -1,6 +1,6 @@
 {
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0-dev",
   "scripts": {
     "build": "node tools/build.js",
     "check:types": "npm run check:types:production && npm run check:types:harness",

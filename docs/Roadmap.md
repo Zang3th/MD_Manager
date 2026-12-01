@@ -497,6 +497,7 @@
 - [x] ~Release-Notes schreiben~
 - [x] ~Release fertig machen (via Actions)~
 
+#Archived
 ## Zoom und Suche
 
 #Version
@@ -670,9 +671,12 @@ Stats und Backlog bleiben davon unberührt.
 - 1.1.0
 
 #Date
-- TBD
+- 01.12.2026 - TBD
 
 ### Bugs und Verbesserungen
+
+- [x] ~Release verifizieren~
+- [x] ~Features: Sub-Menü Breite anpassen~
 
 ### .md Erweiterungen
 

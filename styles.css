@@ -822,6 +822,8 @@ span.search-hit { display:block; }
 .tab-dialog-actions { margin-left:0; justify-content:flex-end; }
 .tab-dialog-actions .btn { width:auto; min-width:4.5rem; padding:0 .8rem; }
 .feature-options:not(.is-moving)>.feature-move-targets,.feature-options.is-moving>:not(.feature-move-targets) { display:none; }
+/* Feature menus fit "Move to tab" on one line, with or without tabs, so their width never changes. */
+.release .feature-options { width:9rem; }
 .feature-options.is-moving { width:12rem; }
 .feature-move-targets>.feature-option>span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .move-icon { transform:rotate(-90deg); }
