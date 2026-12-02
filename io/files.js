@@ -83,7 +83,7 @@ window.MDManager = window.MDManager || {};
       suggestedName: "Project.md",
       types: [{ description: "Markdown", accept: { "text/markdown": [".md"] } }]
     });
-    const markdown = "# New Project\n";
+    const markdown = `# ${handle.name.replace(/\.md$/i, "").trim() || "New Project"}\n`;
     const stamp = await save(handle, markdown);
     return { handle, markdown, stamp };
   }

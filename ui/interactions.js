@@ -2111,7 +2111,50 @@ window.MDManager = window.MDManager || {};
     });
   }
 
+  /** Turns the project name into a text field: Enter or leaving it commits, Escape cancels. */
+  function renameProject() {
+    if (!project) return;
+    const activeProject = project;
+    tabMenu.close();
+    const name = byId("projectTitleName");
+    const input = document.createElement("input");
+    input.className = "project-title-input";
+    input.id = "projectTitleInput";
+    input.value = activeProject.title;
+    input.spellcheck = false;
+    input.setAttribute("aria-label", "Project name");
+    let finished = false;
+    /** @param {boolean} commit */
+    const finish = commit => {
+      if (finished) return;
+      finished = true;
+      const previous = activeProject.title;
+      if (commit && project === activeProject && input.value.trim() && input.value.trim() !== previous) {
+        const viewState = captureViewState();
+        perform("Project renamed", () => app.domain.renameProject(activeProject, input.value), () => { app.domain.renameProject(activeProject, previous); }, viewState, copyViewState(viewState));
+      } else {
+        input.remove();
+        name.hidden = false;
+      }
+    };
+    input.addEventListener("keydown", event => {
+      if (event.key !== "Enter" && event.key !== "Escape") return;
+      event.preventDefault();
+      finish(event.key === "Enter");
+    });
+    input.addEventListener("blur", () => finish(true));
+    // The name stays in the document, hidden, so later click handlers still find where the click landed.
+    name.hidden = true;
+    name.after(input);
+    input.focus();
+    input.select();
+  }
+
   document.getElementById("projectTitle").addEventListener("click", event => {
+    if (eventElement(event).closest("#projectTitleName")) {
+      renameProject();
+      return;
+    }
     if (!eventElement(event).closest("#tabSwitcherButton")) return;
     if (tabMenu.isOpen) tabMenu.close();
     else openTabSwitcher();
@@ -2282,7 +2325,7 @@ window.MDManager = window.MDManager || {};
     if (event.key === "Tab" && !document.querySelector("dialog[open]")) event.preventDefault();
   });
   document.addEventListener("keydown", event => {
-    if (!document.body.classList.contains("archive-view-active") || document.querySelector("dialog[open]") || tabSwitcher.contains(eventElement(event))) return;
+    if (!document.body.classList.contains("archive-view-active") || document.querySelector("dialog[open]") || tabSwitcher.contains(eventElement(event)) || eventElement(event).id === "projectTitleInput") return;
     const key = event.key.toLowerCase();
     const applicationKey = ["tab", "enter", " ", "escape", "arrowup", "arrowdown", "arrowleft", "arrowright", "home", "end", "pageup", "pagedown"].includes(key);
     const shortcut = (event.ctrlKey || event.metaKey) && !event.altKey && ["s", "o", "c", "v", "z", "y"].includes(key);

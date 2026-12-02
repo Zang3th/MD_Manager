@@ -120,6 +120,37 @@ test("the title opens a switcher that lists visible tabs with progress and selec
   await expect(page.locator(title)).toHaveText("Tabs Project/Empty");
 });
 
+test("the project name is renamed in place: Escape cancels, Enter and leaving the field commit, each undoable", async ({ page }) => {
+  await open(page);
+  const name = page.locator("#projectTitleName");
+  const field = page.locator("#projectTitleInput");
+  await name.click();
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue("Tabs Project");
+  await expect(page.locator("#tabSwitcher")).toBeHidden();
+  await field.fill("Renamed");
+  await page.keyboard.press("Escape");
+  await expect(field).toHaveCount(0);
+  await expect(page.locator(title)).toHaveText("Tabs Project/Alpha");
+
+  await name.click();
+  await field.fill(" Renamed ");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(title)).toHaveText("Renamed/Alpha");
+  await expect(name).not.toBeFocused();
+  await page.locator("#saveFile").click();
+  await expect.poll(() => page.evaluate(() => window.__savedMarkdown)).toMatch(/^# Renamed\n\n# Alpha\n/);
+
+  await name.click();
+  await field.fill("Blurred");
+  await field.blur();
+  await expect(page.locator(title)).toHaveText("Blurred/Alpha");
+  await page.locator("#undoChange").click();
+  await expect(page.locator(title)).toHaveText("Renamed/Alpha");
+  await page.locator("#undoChange").click();
+  await expect(page.locator(title)).toHaveText("Tabs Project/Alpha");
+});
+
 test("tabs are created, renamed, reordered, and deleted, each undoable", async ({ page }) => {
   await page.goto(appUrl);
   await page.evaluate(() => {

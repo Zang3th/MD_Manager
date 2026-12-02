@@ -238,6 +238,14 @@ test("tab ranges, inserts, moves, and pins stay inside their tab", () => {
 const tabApp = load("io/markdown.js", "domain/project.js");
 const tabSource = "# P\n\n# One\n\n## A\n\n#Ignored\n# Hidden\n\n## H\n\n# Two\n\n## B\n\n## C\n\n#Backlog\n## Backlog";
 
+test("renaming the project trims, ignores empty or unchanged names, and writes the first heading", () => {
+  const value = tabApp.markdown.parse(tabSource);
+  assert.equal(tabApp.domain.renameProject(value, "  "), false);
+  assert.equal(tabApp.domain.renameProject(value, " P "), false);
+  assert.equal(tabApp.domain.renameProject(value, " Renamed "), true);
+  assert.equal(tabApp.markdown.serialize(value), tabSource.replace("# P\n", "# Renamed\n"));
+});
+
 test("tab titles must be non-empty and unique, ignored tabs included", () => {
   const value = tabApp.markdown.parse(tabSource);
   assert.equal(tabApp.domain.tabTitleProblem(value, "  "), "empty");

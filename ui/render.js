@@ -497,8 +497,9 @@ window.MDManager = window.MDManager || {};
     document.getElementById("watermark").hidden = true;
     const title = document.getElementById("projectTitle");
     title.classList.toggle("has-tab", Boolean(tab));
-    if (tab) title.innerHTML = `<button class="tab-switcher-button" id="tabSwitcherButton" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="tabSwitcher"><span class="project-title-name">${escapeHtml(project.title)}</span><span class="project-title-separator">/</span><span class="project-title-tab">${escapeHtml(tab.title)}</span><svg class="ui-icon tab-clipboard-marker" aria-hidden="true" viewBox="0 0 32 32" hidden><use href="#icon-clipboard"></use></svg><svg class="ui-icon tab-switcher-chevron" aria-hidden="true" viewBox="0 0 32 32"><use href="#icon-chevron"></use></svg></button>`;
-    else title.textContent = project.title;
+    const name = `<button class="project-title-name" id="projectTitleName" type="button">${escapeHtml(project.title)}</button>`;
+    if (tab) title.innerHTML = `${name}<span class="project-title-separator">/</span><button class="tab-switcher-button" id="tabSwitcherButton" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="tabSwitcher"><span class="project-title-tab">${escapeHtml(tab.title)}</span><svg class="ui-icon tab-clipboard-marker" aria-hidden="true" viewBox="0 0 32 32" hidden><use href="#icon-clipboard"></use></svg><svg class="ui-icon tab-switcher-chevron" aria-hidden="true" viewBox="0 0 32 32"><use href="#icon-chevron"></use></svg></button>`;
+    else title.innerHTML = name;
     /** @type {MDFeature[]} */
     const regularFeatures = lists.workspace;
     const moveTargets = project.tabs.filter(item => !item.ignored && item !== tab);

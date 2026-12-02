@@ -522,6 +522,13 @@ window.MDManager = window.MDManager || {};
       project.tabs.splice(0, 1);
       return true;
     },
+    /** @param {MDProject} project @param {string} title */
+    renameProject(project, title) {
+      const name = title.trim();
+      if (!name || project.title === name) return false;
+      project.title = name;
+      return true;
+    },
     /** @param {MDProject} project @param {MDTab} tab @param {string} title */
     renameTab(project, tab, title) {
       const name = title.trim();

@@ -22,7 +22,7 @@ test("read and open need write permission, request it only when not granted and 
   assert.equal(disk.hooks.requests, 0);
 });
 
-test("createProject writes a minimal Markdown project through the save picker", async () => {
+test("createProject writes a minimal Markdown project titled after the chosen file through the save picker", async () => {
   const { files, window } = loadFiles();
   const disk = fakes.fileSystem({ "Project.md": "" });
   const handle = disk.fileHandle("Project.md");
@@ -33,9 +33,9 @@ test("createProject writes a minimal Markdown project through the save picker", 
 
   assert.equal(pickerOptions.suggestedName, "Project.md");
   assert.equal(pickerOptions.id, "md-manager-files");
-  assert.equal(disk.text("Project.md"), "# New Project\n");
+  assert.equal(disk.text("Project.md"), "# Project\n");
   assert.equal(opened.handle, handle);
-  assert.equal(opened.markdown, "# New Project\n");
+  assert.equal(opened.markdown, "# Project\n");
   assert.equal(opened.stamp, (await files.inspect(handle)).stamp);
 });
 
