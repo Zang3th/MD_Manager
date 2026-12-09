@@ -51,16 +51,27 @@ window.MDManager = window.MDManager || {};
     return recentFiles().forget(id);
   }
 
-  /** @param {MDFileHandle} handle @returns {Promise<MDOpenedFile | null>} */
-  async function read(handle) {
-    if (!await storage.ensurePermission(handle, "readwrite", { window })) return null;
+  /** @param {MDFileHandle} handle @returns {Promise<MDOpenedFile>} */
+  async function load(handle) {
     const file = /** @type {{text: string, stamp: string}} */ (await adapter(handle).read(handle.name));
     return { handle, markdown: file.text, stamp: file.stamp };
   }
 
-  /** Whether a remembered file can be opened now; asks for permission if needed. @param {MDFileHandle} handle */
-  function probe(handle) {
-    return storage.probe(/** @type {any} */ (handle), "readwrite", { window });
+  /** @param {MDFileHandle} handle @returns {Promise<MDOpenedFile | null>} */
+  async function read(handle) {
+    if (!await storage.ensurePermission(handle, "readwrite", { window })) return null;
+    return load(handle);
+  }
+
+  /**
+   * Opens a remembered file, asking for permission if needed: `null` without permission, `"missing"` when it was
+   * moved or deleted since.
+   * @param {MDFileHandle} handle @returns {Promise<MDOpenedFile | null | "missing">}
+   */
+  async function reopen(handle) {
+    const access = await storage.probe(/** @type {any} */ (handle), "readwrite", { window });
+    if (access === "missing") return access;
+    return access === "granted" ? load(handle) : null;
   }
 
   /** @param {MDFileHandle} handle @returns {Promise<{text: string, stamp: string} | null>} */
@@ -107,5 +118,5 @@ window.MDManager = window.MDManager || {};
     return startup.missingApis({ window, apis: ["showOpenFilePicker()", "showSaveFilePicker()"] });
   }
 
-  app.files = { recentLimit, open, createProject, read, probe, stat, inspect, save, recent, remember, forget, missingFileSystemApis };
+  app.files = { recentLimit, open, createProject, reopen, stat, inspect, save, recent, remember, forget, missingFileSystemApis };
 })(window.MDManager);

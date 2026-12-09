@@ -357,9 +357,9 @@ window.MDManager = window.MDManager || {};
     if (!entry || openingRecent) return;
     openingRecent = true;
     try {
-      const access = await app.files.probe(entry.handle);
-      if (access === "missing") app.notifications.show("warning", "File not found", [{ value: entry.name }, " was moved or deleted."]);
-      else if (access === "granted") await useOpenedFile(await app.files.read(entry.handle), entry);
+      const opened = await app.files.reopen(entry.handle);
+      if (opened === "missing") app.notifications.show("warning", "File not found", [{ value: entry.name }, " was moved or deleted."]);
+      else await useOpenedFile(opened, entry);
     } catch (error) {
       if (!(error instanceof Error)) throw error;
       const formatError = error.name === "MarkdownFormatError";
