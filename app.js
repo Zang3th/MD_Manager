@@ -350,13 +350,22 @@ window.MDManager = window.MDManager || {};
     }
   });
 
+  /** Ignores further recent-file clicks while one opens, so repeated clicks on a slow file report once. */
+  let openingRecent = false;
   app.interactions.setOpenRecent(async (/** @type {number} */ index) => {
+    const entry = recentFiles[index];
+    if (!entry || openingRecent) return;
+    openingRecent = true;
     try {
-      await useOpenedFile(await app.files.read(recentFiles[index].handle), recentFiles[index]);
+      const access = await app.files.probe(entry.handle);
+      if (access === "missing") app.notifications.show("warning", "File not found", [{ value: entry.name }, " was moved or deleted."]);
+      else if (access === "granted") await useOpenedFile(await app.files.read(entry.handle), entry);
     } catch (error) {
       if (!(error instanceof Error)) throw error;
       const formatError = error.name === "MarkdownFormatError";
       app.notifications.show("error", formatError ? "File format" : "File open", formatError ? "The recent file has an invalid Markdown format." : "The recent file could not be opened.", undefined, formatError ? formatErrorBody(error) : `Recent file could not be opened: ${error.message}`, formatError ? "MDM-108" : "MDM-109");
+    } finally {
+      openingRecent = false;
     }
   });
 

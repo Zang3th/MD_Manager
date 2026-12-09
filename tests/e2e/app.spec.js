@@ -2639,7 +2639,7 @@ test("notifications keep errors actionable while transient severities disappear 
   }, longMessage);
   const longNotification = notifications.last();
   await expect(longNotification.locator(".notification-text")).toHaveText("The operation failed.");
-  await expect(longNotification.locator(".notification-copy-note")).toHaveText("Extended details can be copied with the clipboard button.");
+  await expect(longNotification.locator(".notification-copy-note")).toHaveText("Extended details can be copied.");
   await expect(longNotification.locator(".notification-body")).not.toContainText("UnbrokenDiagnostic");
   const errorActions = longNotification.locator(".notification-action");
   await expect(errorActions).toHaveCount(2);
@@ -2658,20 +2658,31 @@ test("notifications keep errors actionable while transient severities disappear 
     const messageBounds = notification.querySelector(".notification-message").getBoundingClientRect();
     const copyBounds = notification.querySelector(".notification-copy-action").getBoundingClientRect();
     const closeBounds = notification.querySelector('[aria-label="Close error"]').getBoundingClientRect();
+    const noteBounds = notification.querySelector(".notification-copy-note").getBoundingClientRect();
     return {
       height: notificationBounds.height,
       contained: bodyBounds.bottom <= notificationBounds.bottom,
       horizontalOverflow: body.scrollWidth > body.clientWidth,
-      copyCentered: Math.abs((copyBounds.top + copyBounds.bottom) / 2 - (messageBounds.top + messageBounds.bottom) / 2),
-      actionsRightDifference: Math.abs(copyBounds.right - closeBounds.right)
+      closeInsets: [closeBounds.top - notificationBounds.top, notificationBounds.right - closeBounds.right],
+      copyInsets: [notificationBounds.bottom - copyBounds.bottom, notificationBounds.right - copyBounds.right],
+      copyBelowMessage: copyBounds.top >= messageBounds.bottom,
+      noteCentered: Math.abs((copyBounds.top + copyBounds.bottom) / 2 - (noteBounds.top + noteBounds.bottom) / 2)
     };
   });
   expect(longLayout.height).toBeGreaterThanOrEqual(shortHeight);
   expect(longLayout.height).toBeLessThanOrEqual(shortHeight * 2);
   expect(longLayout.contained).toBe(true);
   expect(longLayout.horizontalOverflow).toBe(false);
-  expect(longLayout.copyCentered).toBeLessThanOrEqual(1);
-  expect(longLayout.actionsRightDifference).toBeLessThanOrEqual(1);
+  expect(Math.abs(longLayout.closeInsets[0] - longLayout.closeInsets[1])).toBeLessThanOrEqual(0.5);
+  for (const inset of longLayout.copyInsets) expect(Math.abs(inset - longLayout.closeInsets[0])).toBeLessThanOrEqual(0.5);
+  expect(longLayout.copyBelowMessage).toBe(true);
+  expect(longLayout.noteCentered).toBeLessThanOrEqual(1);
+  const tagInsets = await notifications.nth(0).evaluate(notification => {
+    const notificationBounds = notification.getBoundingClientRect();
+    const tagBounds = notification.querySelector(".notification-tag").getBoundingClientRect();
+    return [tagBounds.top - notificationBounds.top, notificationBounds.right - tagBounds.right];
+  });
+  expect(Math.abs(tagInsets[0] - tagInsets[1])).toBeLessThanOrEqual(0.5);
 
   await toggleBacklogFromView(page);
   await expect(notifications.nth(0)).toHaveCSS("transform", "none");

@@ -58,6 +58,11 @@ window.MDManager = window.MDManager || {};
     return { handle, markdown: file.text, stamp: file.stamp };
   }
 
+  /** Whether a remembered file can be opened now; asks for permission if needed. @param {MDFileHandle} handle */
+  function probe(handle) {
+    return storage.probe(/** @type {any} */ (handle), "readwrite", { window });
+  }
+
   /** @param {MDFileHandle} handle @returns {Promise<{text: string, stamp: string} | null>} */
   function inspect(handle) {
     return adapter(handle).read(handle.name);
@@ -102,5 +107,5 @@ window.MDManager = window.MDManager || {};
     return startup.missingApis({ window, apis: ["showOpenFilePicker()", "showSaveFilePicker()"] });
   }
 
-  app.files = { recentLimit, open, createProject, read, stat, inspect, save, recent, remember, forget, missingFileSystemApis };
+  app.files = { recentLimit, open, createProject, read, probe, stat, inspect, save, recent, remember, forget, missingFileSystemApis };
 })(window.MDManager);

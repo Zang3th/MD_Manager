@@ -30,6 +30,7 @@ window.MDManager = window.MDManager || {};
     window,
     container: document.getElementById("notifications"),
     symbols,
+    strings: { copyNote: "Extended details can be copied." },
     defaultCode: "MDM-000",
     block: blockApplication,
     globalErrors: {

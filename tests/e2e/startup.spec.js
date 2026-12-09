@@ -18,7 +18,7 @@ test("missing File System Access API blocks unsupported browsers with concise vi
   await expect(error.locator(".notification-title")).toHaveText("Unsupported browser");
   await expect(error.locator(".notification-text")).toHaveText("A Chromium-based browser is required, such as Chrome, Edge, Brave, or Chromium.");
   await expect(error.locator(".notification-body")).not.toContainText("showOpenFilePicker");
-  await expect(error.locator(".notification-copy-note")).toHaveText("Extended details can be copied with the clipboard button.");
+  await expect(error.locator(".notification-copy-note")).toHaveText("Extended details can be copied.");
   await expect(error.locator(".notification-tag")).toHaveText("Error");
   await expect.poll(() => error.locator(".notification-title").evaluate(title => title.scrollWidth <= title.clientWidth)).toBe(true);
   await expect(page.locator("body")).toHaveAttribute("data-startup-state", "blocked");

@@ -96,7 +96,7 @@ test("read and unsupported Markdown failures produce error notifications", async
   await expect(page.locator("#content > .error")).toHaveCount(0);
 });
 
-test("recent-file failures and unresponsive recent files keep the start content and use error notifications", async ({ page }) => {
+test("recent-file failures and unresponsive recent files keep the start content and use error notifications, missing ones warn once", async ({ page }) => {
   await page.clock.install();
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "clipboard", {
@@ -110,6 +110,12 @@ test("recent-file failures and unresponsive recent files keep the start content 
     };
     const never = () => new Promise(() => {});
     const stale = { name: "Stale.md", queryPermission: never, requestPermission: never, getFile: never, isSameEntry: never };
+    const missing = {
+      name: "Missing.md",
+      queryPermission: () => new Promise(resolve => setTimeout(() => resolve("granted"), 1000)),
+      requestPermission: async () => "granted",
+      getFile: async () => { throw new DOMException("A requested file or directory could not be found.", "NotFoundError"); }
+    };
     /** @type {any} */
     const database = {
       close() {},
@@ -118,7 +124,8 @@ test("recent-file failures and unresponsive recent files keep the start content 
           /** @type {any} */
           const request = { result: [
             { id: "recent", name: handle.name, projectTitle: "Recent project", openedAt: 2, handle },
-            { id: "stale", name: stale.name, projectTitle: "Stale project", openedAt: 1, handle: stale }
+            { id: "stale", name: stale.name, projectTitle: "Stale project", openedAt: 1, handle: stale },
+            { id: "missing", name: missing.name, projectTitle: "Missing project", openedAt: 0, handle: missing }
           ] };
           queueMicrotask(() => request.onsuccess());
           return request;
@@ -135,7 +142,7 @@ test("recent-file failures and unresponsive recent files keep the start content 
   await page.goto(appUrl);
   await page.locator(".recent-file-open", { hasText: "Recent project" }).click();
 
-  await expect(page.locator(".recent-project-name")).toHaveText(["Recent project", "Stale project"]);
+  await expect(page.locator(".recent-project-name")).toHaveText(["Recent project", "Stale project", "Missing project"]);
   await expect(page.locator(".notification-error .notification-title")).toHaveText("File open");
   await expect(page.locator(".notification-error .notification-text")).toHaveText("The recent file could not be opened.");
 
@@ -147,7 +154,16 @@ test("recent-file failures and unresponsive recent files keep the start content 
   await expect(error.locator(".notification-text")).toHaveText("The recent file could not be opened.");
   await error.getByRole("button", { name: "Copy error" }).click();
   await expect.poll(() => page.evaluate(() => window.__copiedError)).toBe("Error: Code MDM-109 File open\nDetails: Recent file could not be opened: The browser did not respond when checking access to \"Stale.md\". Remove it from the recent list and open it again.");
-  await expect(page.locator(".recent-project-name")).toHaveText(["Recent project", "Stale project"]);
+  await expect(page.locator(".recent-project-name")).toHaveText(["Recent project", "Stale project", "Missing project"]);
+
+  await dismissNotifications(page);
+  const missingFile = page.locator(".recent-file-open", { hasText: "Missing project" });
+  for (let click = 0; click < 3; click += 1) await missingFile.click();
+  await page.clock.runFor(1000);
+  await expect(page.locator(".notification")).toHaveCount(1);
+  await expect(page.locator(".notification-warning .notification-title")).toHaveText("File not found");
+  await expect(page.locator(".notification-warning .notification-text")).toHaveText("Missing.md was moved or deleted.");
+  await expect(page.locator(".recent-project-name")).toHaveText(["Recent project", "Stale project", "Missing project"]);
 });
 
 test("recent-list loading failures keep the empty state and use an error notification", async ({ page }) => {

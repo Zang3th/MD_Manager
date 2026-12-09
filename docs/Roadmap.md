@@ -678,6 +678,8 @@ Stats und Backlog bleiben davon unberührt.
 - [x] ~Release verifizieren~
 - [x] ~Features: Sub-Menü Breite anpassen~
 - [x] ~Projekt umbenennen ergänzen~
+- [x] ~Optik der Notifications verbessern~
+- [x] ~Mehrfachklicken bei fehlenden Dateien abfangen~
 
 ### .md Erweiterungen
 
