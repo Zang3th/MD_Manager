@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const load = require("./load-classic");
 
-const app = load("domain/status.js", "domain/project.js", "io/markdown.js");
+const app = load("domain/grammar.js", "domain/timeline.js", "domain/status.js", "domain/project.js", "io/markdown.js");
 /** @param {{lines: string[]}} task @returns {Array<{checked: boolean}>} */
 const entries = task => app.markdown.taskContent(task).todos;
 /** @param {string} title @param {Array<{from: string, to: string}>} dates @param {number} [size] @returns {{title: string, dates: Array<{from: string, to: string}>, headerLines: string[], version: string, notes: unknown[], isBacklog: boolean, tasks: Array<{title: string, lines: string[], ignored?: boolean}>}} */

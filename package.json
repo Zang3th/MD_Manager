@@ -3,7 +3,8 @@
   "version": "1.1.0-dev",
   "scripts": {
     "build": "node tools/build.js",
-    "check:types": "npm run check:types:production && npm run check:types:harness",
+    "check:types": "node tools/contracts.js --check && npm run check:types:production && npm run check:types:harness",
+    "contracts": "node tools/contracts.js",
     "check:types:production": "tsc -p jsconfig.json",
     "check:types:harness": "tsc -p jsconfig.harness.json",
     "check:lint": "eslint . --max-warnings=0",

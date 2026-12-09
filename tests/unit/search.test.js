@@ -5,7 +5,7 @@ const path = require("node:path");
 const load = require("./load-classic");
 
 // Matching, ranking and narrowing are tested in MD_Libs core/search; these tests cover the project index.
-const { markdown, search } = load("io/markdown.js", "domain/search.js");
+const { markdown, search } = load("domain/grammar.js", "domain/status.js", "io/markdown.js", "domain/search.js");
 
 /** @param {string} source */
 function indexOf(source) {

@@ -39,7 +39,7 @@ test("createProject writes a minimal Markdown project titled after the chosen fi
   assert.equal(opened.stamp, (await files.inspect(handle)).stamp);
 });
 
-test("recent entries persist the last valid feature-card width per file", async () => {
+test("recent entries persist the last feature-card width per file", async () => {
   const { files } = loadFiles();
   const handle = fakes.fileSystem().fileHandle("Project.md");
 
@@ -49,9 +49,6 @@ test("recent entries persist the last valid feature-card width per file", async 
   assert.equal(updated.id, first.id);
   assert.equal(updated.featureWidth, 540);
   assert.equal((await files.recent()).length, 1);
-
-  await files.remember(handle, "Project", 999);
-  assert.equal((await files.recent())[0].featureWidth, 540);
 });
 
 test("recent entries persist the project title, archive view options, and last tab and keep them when omitted", async () => {

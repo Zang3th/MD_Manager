@@ -1,4 +1,4 @@
-const { test, expect, appUrl } = require("./fixtures");
+const { test, expect, appUrl, openMarkdown } = require("./fixtures");
 
 const source = `# Project
 
@@ -50,10 +50,10 @@ async function open(page, markdown = source) {
     window.MDManager.files.remember = async (/** @type {unknown} */ _handle, /** @type {string} */ _title, /** @type {number} */ _width, /** @type {{showArchived?: boolean, showDone?: boolean}} */ options) => {
       /** @type {any} */ (window).__remembered.push({ ...options });
     };
-    window.MDManager.files.save = async () => {};
+    window.MDManager.files.save = async (/** @type {unknown} */ _handle, /** @type {string} */ saved) => { window.__savedMarkdown = saved; };
   }, markdown);
   await page.locator("#openFile").click();
-  await expect(page.locator("#projectTitle")).toHaveText("Project");
+  await expect(page.locator("#projectTitleName")).toHaveText("Project");
 }
 
 /** @param {import("@playwright/test").Page} page @param {"#toggleArchived" | "#toggleDone"} option */
@@ -179,8 +179,15 @@ test("regular features move past archived cards, which count as their neighbors"
   await expect(page.locator(workspaceTitles)).toHaveText(["Open", "Ready"]);
 });
 
-test("Unarchive keeps the card at its position and undo restores it with its expansion", async ({ page }) => {
-  await open(page);
+for (const [layout, markdown] of [["without tabs", source], ["inside a tab", source.replace("# Project\n", "# Project\n\n# Cycle\n")]]) {
+  test(`Unarchive keeps the card at its position and undo restores it with its expansion (${layout})`, async ({ page }) => {
+    await unarchiveKeepsExpansion(page, markdown);
+  });
+}
+
+/** @param {import("@playwright/test").Page} page @param {string} markdown */
+async function unarchiveKeepsExpansion(page, markdown) {
+  await open(page, markdown);
   await toggle(page, "#toggleArchived");
   const first = page.locator("#content > .release[data-feature]", { hasText: "First" });
   await first.locator(".card-header").click();
@@ -199,7 +206,7 @@ test("Unarchive keeps the card at its position and undo restores it with its exp
   await page.locator("#undoChange").click();
   await expect(page.locator(workspaceTitles)).toHaveText(["First", "Open", "Second", "Ready"]);
   await expect(page.locator("#content > .release.archived", { hasText: "First" }).locator(".card")).toHaveAttribute("aria-expanded", "true");
-});
+}
 
 test("archiving a feature while archived cards are shown keeps its position and expansion", async ({ page }) => {
   await open(page);
@@ -395,4 +402,40 @@ test("a done lane at the bottom opens its popover with the complete content inst
   expect(geometry.overflow).toBeLessThanOrEqual(1);
   expect(geometry.bottom).toBeLessThanOrEqual(geometry.viewport);
   expect(geometry.height).toBeGreaterThan(200);
+});
+
+test("archive eligibility after a note gap preserves a reopenable file and undo/redo", async ({ page }) => {
+  await open(page, "# Project\n## F\n### T\n#Info\nNote\n\n- [ ] Open\n#### Group\n- [x] Done");
+  const archivedInSavedFile = async () => {
+    await page.locator("#saveFile").click();
+    await expect(page.locator("#saveFile")).toHaveAttribute("aria-label", "Saved");
+    return page.evaluate(() => window.MDManager.markdown.parse(window.__savedMarkdown).features[0].isArchived);
+  };
+  await openFeatureActions(page.locator("#content > .release"));
+  await page.locator('[data-feature-action="archive"]').click();
+  await expect(page.locator("#content > .release")).toHaveCount(1);
+  await expect(page.locator(".notification-warning .notification-title")).toHaveText("Feature not archived");
+  await expect(page.locator("#undoChange")).toBeDisabled();
+  await page.locator(".card-header").click();
+  await page.locator(".checkbox").first().click();
+  await openFeatureActions(page.locator("#content > .release"));
+  await page.locator('[data-feature-action="archive"]').click();
+  await expect(page.locator("#content > .release")).toHaveCount(0);
+  expect(await archivedInSavedFile()).toBe(true);
+  await page.locator("#undoChange").click();
+  await expect(page.locator("#content > .release")).toHaveCount(1);
+  await page.locator("#redoChange").click();
+  await expect(page.locator("#content > .release")).toHaveCount(0);
+  expect(await archivedInSavedFile()).toBe(true);
+});
+
+test("an archived feature with open todos opens as active with a warning", async ({ page }) => {
+  await openMarkdown(page, `# Reopened
+
+#Archived
+## Unfinished
+### Task
+- [ ] Open`);
+  await expect(page.locator(".notification-body").last()).toHaveText('Line 4: Archived feature "Unfinished" is not complete and was opened as active. Saving removes its #Archived tag.');
+  await expect(page.locator("#content > .release .release-title")).toHaveText(["Unfinished"]);
 });

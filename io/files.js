@@ -1,6 +1,6 @@
 import { handles, startup, storage } from "@zang3th/md-libs/platform";
 
-window.MDManager = window.MDManager || {};
+window.MDManager = window.MDManager || /** @type {MDApp} */ ({});
 
 // Local file access on top of MD_Libs platform/storage (version check, write queue) and
 // platform/handles (recent files in IndexedDB). app.js reaches the files only through this module.
@@ -32,13 +32,13 @@ window.MDManager = window.MDManager || {};
     return /** @type {Promise<MDRecentFile[]>} */ (recentFiles().list());
   }
 
-  /** @param {MDFileHandle} handle @param {string} [projectTitle] @param {number} [featureWidth] @param {MDRememberedView} [options] @returns {Promise<MDRecentFile>} */
+  /** @param {MDFileHandle} handle @param {string} [projectTitle] @param {MDFeatureWidth} [featureWidth] @param {MDRememberedView} [options] @returns {Promise<MDRecentFile>} */
   function remember(handle, projectTitle, featureWidth, options = {}) {
     return /** @type {Promise<MDRecentFile>} */ (recentFiles().remember(/** @type {any} */ (handle), existing => {
-      const selectedFeatureWidth = [380, 460, 540].includes(featureWidth || 0) ? featureWidth : existing?.featureWidth;
+      const selectedFeatureWidth = featureWidth || existing?.featureWidth;
       return {
         projectTitle: projectTitle || existing?.projectTitle || "",
-        ...(selectedFeatureWidth ? { featureWidth: /** @type {380 | 460 | 540} */ (selectedFeatureWidth) } : {}),
+        ...(selectedFeatureWidth ? { featureWidth: selectedFeatureWidth } : {}),
         showArchived: options.showArchived ?? existing?.showArchived ?? false,
         showDone: options.showDone ?? existing?.showDone ?? false,
         tab: options.tab ?? existing?.tab ?? ""
@@ -105,9 +105,9 @@ window.MDManager = window.MDManager || {};
   }
 
   /**
-   * Writes the file; with `expectedMarkdown` only while the file still has that content, otherwise
+   * Writes the file; with `expectedMarkdown` only while the file still has that content (null: while it has none), otherwise
    * it rejects with MDLStorageConflictError carrying the content on disk.
-   * @param {MDFileHandle | null} handle @param {string} markdown @param {string} [expectedMarkdown] @returns {Promise<string>}
+   * @param {MDFileHandle | null} handle @param {string} markdown @param {string | null} [expectedMarkdown] @returns {Promise<string>}
    */
   function save(handle, markdown, expectedMarkdown) {
     if (!handle) return Promise.resolve("");

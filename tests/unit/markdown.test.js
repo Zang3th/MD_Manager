@@ -2,9 +2,14 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const vm = require("node:vm");
+const esbuild = require("esbuild");
+const { bundleForTests } = require("@zang3th/md-libs/harness/build");
 const load = require("./load-classic");
 
-const { markdown } = load("io/markdown.js");
+const { markdown } = load("domain/grammar.js", "io/markdown.js");
+/** Paragraph, list, and code blocks of every group, in order. @param {any} content @returns {any[]} */
+const textBlocks = content => content.blocks.filter((/** @type {any} */ block) => block.type === "group").flatMap((/** @type {any} */ block) => block.descriptions);
 
 /** @param {unknown} error @param {RegExp} [message] */
 function isMarkdownError(error, message) {
@@ -39,12 +44,13 @@ test("parses project, metadata, notes, tasks, todos, and backlog", () => {
   assert.deepEqual(Array.from(markdown.taskContent(value.features[0].tasks[0]).todos, x => x.checked), [true, false]);
 });
 
-test("taskContent separates groups, notes, paragraphs, indentation, and todo syntax", () => {
+test("taskContent separates groups, notes, paragraphs, indentation, and todo syntax, with text before the first label in the untitled group", () => {
   const content = markdown.taskContent({ lines: ["intro", "#Warn", "  - nested", "paragraph", "#### Phase", "description", "+ [X] done"] });
-  assert.deepEqual(Array.from(content.blocks, x => x.type), ["group", "paragraph", "note", "group"]);
-  assert.equal(content.blocks[2].items[0].indent, 2);
-  assert.equal(content.blocks[2].items[1].paragraph, true);
-  assert.equal(content.blocks[3].descriptions[0].text, "description");
+  assert.deepEqual(Array.from(content.blocks, x => x.type), ["group", "note", "group"]);
+  assert.equal(content.blocks[0].descriptions[0].text, "intro");
+  assert.equal(content.blocks[1].items[0].indent, 2);
+  assert.equal(content.blocks[1].items[1].paragraph, true);
+  assert.equal(content.blocks[2].descriptions[0].text, "description");
   assert.equal(content.todos[0].checked, true);
 });
 
@@ -52,7 +58,7 @@ test("a blank line ends an info or warn block only when a list follows it", () =
   const continued = markdown.taskContent({ lines: ["#Warn", "- careful", "", "still the warning"] });
   const continuedWarn = continued.blocks.find((/** @type {any} */ block) => block.type === "note");
   assert.deepEqual(Array.from(continuedWarn.items, (/** @type {any} */ item) => item.text), ["careful", "still the warning"]);
-  assert.equal(continued.blocks.filter((/** @type {any} */ block) => block.type === "paragraph").length, 0);
+  assert.equal(textBlocks(continued).length, 0);
 
   const ended = markdown.taskContent({ lines: ["#Warn", "- careful", "", "- [ ] real todo"] });
   const endedWarn = ended.blocks.find((/** @type {any} */ block) => block.type === "note");
@@ -64,7 +70,7 @@ test("prose does not reattach to a block that a todo list already closed", () =>
   const content = markdown.taskContent({ lines: ["#Warn", "- careful", "", "- [ ] todo", "", "trailing prose"] });
   const warn = content.blocks.find((/** @type {any} */ block) => block.type === "note");
   assert.deepEqual(Array.from(warn.items, (/** @type {any} */ item) => item.text), ["careful"]);
-  assert.deepEqual(Array.from(content.blocks.filter((/** @type {any} */ block) => block.type === "paragraph"), (/** @type {any} */ block) => block.text), ["trailing prose"]);
+  assert.deepEqual(Array.from(textBlocks(content), (/** @type {any} */ block) => block.text), ["trailing prose"]);
 });
 
 test("a group heading ends an info or warn block whatever follows it", () => {
@@ -118,16 +124,16 @@ test("golden file task paragraphs attach to the warn block above them", () => {
 
   const bootstrap = taskOf("Foundation Complete", "Bootstrap workspace");
   assert.match(bootstrap.blocks.find((/** @type {any} */ block) => block.type === "note" && block.noteType === "warn").items.at(-1).text, /^Lorem ipsum dolor sit amet/);
-  assert.equal(bootstrap.blocks.filter((/** @type {any} */ block) => block.type === "paragraph").length, 0);
+  assert.equal(bootstrap.blocks[0].descriptions.length, 0);
 
   const editing = taskOf("Editor Experience", "Markdown editing");
   assert.deepEqual(
     Array.from(editing.blocks.find((/** @type {any} */ block) => block.type === "note" && block.noteType === "warn").items, (/** @type {any} */ item) => item.text.slice(0, 24)),
     ["Unsaved lorem ipsum cont", "This active task mixes c", "It also renders ~obsolet"]);
-  assert.equal(editing.blocks.filter((/** @type {any} */ block) => block.type === "paragraph").length, 0);
+  assert.equal(editing.blocks[0].descriptions.length, 0);
 
   const untagged = taskOf("Release Validation", "Cross-platform checks");
-  assert.deepEqual(Array.from(untagged.blocks.filter((/** @type {any} */ block) => block.type === "paragraph"), (/** @type {any} */ block) => block.text.slice(0, 20)), ["At vero eos et accus"]);
+  assert.deepEqual(Array.from(untagged.blocks[0].descriptions, (/** @type {any} */ block) => block.text.slice(0, 20)), ["At vero eos et accus"]);
 });
 
 test("taskContent preserves repeated descriptions and todo lists within a label", () => {
@@ -146,9 +152,9 @@ test("taskContent preserves repeated descriptions and todo lists within a label"
 
 test("task labels use level-four headings while standalone bold text stays a paragraph", () => {
   const content = markdown.taskContent({ lines: ["**Bold text**", "#### Section", "description", "- [ ] item"] });
-  assert.deepEqual(Array.from(content.blocks, block => block.type), ["group", "paragraph", "group"]);
-  assert.equal(content.blocks[1].text, "**Bold text**");
-  assert.equal(content.blocks[2].title, "Section");
+  assert.deepEqual(Array.from(content.blocks, block => block.type), ["group", "group"]);
+  assert.equal(content.blocks[0].descriptions[0].text, "**Bold text**");
+  assert.equal(content.blocks[1].title, "Section");
 });
 
 test("task editor composes info and warn before Markdown without trailing blank lines", () => {
@@ -257,18 +263,19 @@ test("#Pinned cannot pin the backlog or an archived feature, or be serialized on
   assert.doesNotMatch(markdown.serialize(parsed), /#Pinned/);
 });
 
-test("serialization preserves newline style, keeps the backlog last, and normalizes todos", () => {
+test("serialization preserves newline style, keeps the backlog last, and writes a changed task with canonical todos and its plain list items", () => {
   const value = markdown.parse("# P\r\n\r\n## Now\r\n### Work\r\n- [x] complete\r\n\r\n#Backlog\r\n## Later\r\n### T\r\n  + old\r\n* [x] done\r\n- open\r\n#Info\r\n- parent\r\n  + nested");
   value.features.reverse();
+  value.features.find((/** @type {any} */ feature) => feature.isBacklog).tasks[0].lines.push("- [ ] added");
   const output = markdown.serialize(value);
   assert.ok(output.includes("\r\n"));
   assert.ok(output.indexOf("## Now") < output.indexOf("#Backlog"));
-  assert.match(output, /^- \[ \] old$/m);
+  assert.match(output, /^ {2}\+ old$/m);
   assert.match(output, /^- \[x\] ~done~$/m);
-  assert.match(output, /^- \[ \] open$/m);
+  assert.match(output, /^- open$/m);
   assert.match(output, /^[ ]{2}\+ nested$/m);
   assert.doesNotMatch(output, /^[ \t]+[+*-] \[[ x]\]/m);
-  assert.match(output, /^- \[x\] ~complete~$/m);
+  assert.match(output, /^- \[x\] complete$/m);
 });
 
 test("archived features keep their position in the file and canonical marker order", () => {
@@ -290,7 +297,6 @@ test("archive and backlog markers define behavior independently of display names
 test("format errors name the line of archive, backlog, and marker violations", () => {
   /** @type {Array<[string, RegExp, number]>} */
   const cases = [
-    ["# P\n\n#Archived\n## Incomplete\n### Open\n- [ ] pending", /not 100% complete/i, 4],
     ["# P\n\n#Backlog\n## A\n\n#Backlog\n## B", /more than one backlog/i, 7],
     ["# P\n\n#Backlog\n## Later\n\n## After", /must be the last feature/i, 6],
     ["# P\n\n#Backlog\n#Archived\n## Later\n### Done\n- [x] done", /backlog cannot be archived/i, 5],
@@ -361,6 +367,7 @@ test("data/parsing/Layout.md is the parsing golden file and round-trips without 
   const source = fs.readFileSync(path.join(__dirname, "../../data/parsing/Layout.md"), "utf8");
   const first = markdown.parse(source);
   const serialized = markdown.serialize(first);
+  assert.equal(serialized, source);
   const second = markdown.parse(serialized);
   const serializedAgain = markdown.serialize(second);
   const third = markdown.parse(serializedAgain);
@@ -412,4 +419,180 @@ test("serialization remains stable across repeated LF and CRLF round trips", () 
     assert.equal(second, first);
     assert.equal(markdown.parse(second).newline, newline);
   }
+});
+
+test("serialization keeps array copying bounded linearly as task headings grow", () => {
+  const metrics = { copied: 0 };
+  const context = vm.createContext({ window: { MDManager: {} }, metrics });
+  vm.runInContext(bundleForTests({ esbuild, root: path.resolve(__dirname, "../.."), files: ["domain/grammar.js", "io/markdown.js"] }), context);
+  vm.runInContext(`
+    const originalSlice = Array.prototype.slice;
+    Array.prototype.slice = function (...args) {
+      const result = originalSlice.apply(this, args);
+      metrics.copied += result.length;
+      return result;
+    };
+  `, context);
+  const measuredMarkdown = context.window.MDManager.markdown;
+  for (const count of [256, 512]) {
+    const source = `# P\n\n## F\n${Array.from({ length: count }, (_, i) => `### Task ${i}\n- [ ] Item ${i}\n`).join("\n")}`;
+    const project = measuredMarkdown.parse(source);
+    metrics.copied = 0;
+    const serialized = measuredMarkdown.serialize(project);
+    assert.ok(metrics.copied <= source.split("\n").length * 2, `copied ${metrics.copied} elements for ${count} tasks`);
+    assert.equal(measuredMarkdown.serialize(measuredMarkdown.parse(serialized)), serialized);
+  }
+});
+
+test("serialization keeps the BOM, line ending, and final newline of the file and drops blank lines at its end", () => {
+  for (const newline of ["\n", "\r\n"]) {
+    for (const tail of ["", "\n", "\n\n", "\n \n"]) {
+      const end = tail ? "\n" : "";
+      const lines = (/** @type {string} */ text) => text.replaceAll("\n", newline);
+      assert.equal(markdown.serialize(markdown.parse(lines(`# P\n\n## F\n\n### Empty${tail}`))), lines(`# P\n\n## F\n\n### Empty${end}`));
+      assert.equal(markdown.serialize(markdown.parse(lines(`# P\n\n## F\n\n### T\n- [ ] Todo${tail}`))), lines(`# P\n\n## F\n\n### T\n\n- [ ] Todo${end}`));
+      assert.equal(markdown.serialize(markdown.parse(lines(`# P${tail}`))), lines(`# P${end}`));
+    }
+  }
+  assert.equal(markdown.serialize(markdown.parse("﻿# P\n\n## F\n")), "﻿# P\n\n## F\n");
+  assert.equal(markdown.serialize(markdown.parse("# P\r\r## F\r")), "# P\n\n## F\n");
+});
+
+test("heading titles keep a trailing # unless it is a closing sequence after whitespace", () => {
+  const project = markdown.parse("# P C#\n\n## Port to C#\n\n### Task F# ##\n#### Group C# #\n- [ ] Todo");
+  assert.equal(project.title, "P C#");
+  assert.equal(project.features[0].title, "Port to C#");
+  assert.equal(project.features[0].tasks[0].title, "Task F#");
+  assert.equal(markdown.taskContent(project.features[0].tasks[0]).blocks[1].title, "Group C#");
+  assert.equal(markdown.serialize(project), "# P C#\n\n## Port to C#\n\n### Task F#\n\n#### Group C# #\n- [ ] Todo");
+});
+
+test("only a checkbox makes a list item a todo, the checkbox alone decides its state, and only a changed task is rewritten", () => {
+  const project = markdown.parse("# P\n\n## F\n\n### T\n- [ ] ~Struck but open~\n- [x] Done\n  * [X] Nested done\n- ~Struck bullet~\n- Bullet\n  - Nested bullet");
+  const content = markdown.taskContent(project.features[0].tasks[0]);
+  assert.deepEqual(Array.from(content.todos, (/** @type {any} */ todo) => [todo.text, todo.checked, todo.indent]), [["~Struck but open~", false, 0], ["Done", true, 0], ["Nested done", true, 2]]);
+  const list = textBlocks(content).find((/** @type {any} */ block) => block.type === "list");
+  assert.deepEqual(Array.from(list.items, (/** @type {any} */ item) => [item.text, item.indent]), [["~Struck bullet~", 0], ["Bullet", 0], ["Nested bullet", 2]]);
+  assert.equal(markdown.serialize(project), "# P\n\n## F\n\n### T\n\n- [ ] ~Struck but open~\n- [x] Done\n  * [X] Nested done\n- ~Struck bullet~\n- Bullet\n  - Nested bullet");
+  project.features[0].tasks[0].lines.push("- [ ] Added");
+  assert.equal(markdown.serialize(project), "# P\n\n## F\n\n### T\n\n- [ ] ~Struck but open~\n- [x] ~Done~\n  - [x] ~Nested done~\n- ~Struck bullet~\n- Bullet\n  - Nested bullet\n- [ ] Added");
+});
+
+test("lines inside a code block are code, never labels, tags, todos, or notes", () => {
+  const source = "# P\n\n## F\n\n### T\n\nExample:\n```md\n#### Not a group\n#Ignored\n- [ ] Not a todo\n#Info\n\n~~~\n```\n- [ ] Real todo\n\n### After";
+  const project = markdown.parse(source);
+  assert.deepEqual(Array.from(project.features, (/** @type {any} */ feature) => feature.title), ["F"]);
+  assert.deepEqual(Array.from(project.features[0].tasks, (/** @type {any} */ task) => [task.title, Boolean(task.ignored)]), [["T", false], ["After", false]]);
+  const content = markdown.taskContent(project.features[0].tasks[0]);
+  assert.deepEqual(Array.from(content.todos, (/** @type {any} */ todo) => todo.text), ["Real todo"]);
+  assert.deepEqual(Array.from(textBlocks(content), (/** @type {any} */ block) => [block.type, block.text]), [["paragraph", "Example:"], ["code", "#### Not a group\n#Ignored\n- [ ] Not a todo\n#Info\n\n~~~"]]);
+  assert.equal(markdown.serializeChecked(project), source);
+  assert.equal(project.warnings.length, 0);
+});
+
+test("a code block without a closing fence ends with its task and never hides the headings after it", () => {
+  const project = markdown.parse("# P\n\n## F\n\n### T\n- [ ] Open\n```\n- [ ] Code\n#### Code too\n\n### Next\n- [x] Done");
+  assert.deepEqual(Array.from(project.features[0].tasks, (/** @type {any} */ task) => task.title), ["T", "Next"]);
+  assert.deepEqual(Array.from(markdown.taskContent(project.features[0].tasks[0]).todos, (/** @type {any} */ todo) => todo.text), ["Open"]);
+  assert.deepEqual(Array.from(project.warnings, (/** @type {any} */ warning) => [warning.lineNumber, warning.message]), [[7, "Code block is not closed and ends at the next tab, feature, or task heading."]]);
+  const saved = markdown.serializeChecked(project);
+  assert.equal(markdown.serialize(markdown.parse(saved)), saved);
+});
+
+test("notes hold code blocks in tasks and feature headers", () => {
+  const project = markdown.parse("# P\n\n## F\n#Info\n```\n- raw\n```\n\n### T\n#Warn\nCheck:\n  ```\n  #### Not a group\n  ```\n\n- [ ] Todo");
+  assert.deepEqual(Array.from(project.features[0].notes[0].items, (/** @type {any} */ item) => [item.text, Boolean(item.code)]), [["- raw", true]]);
+  const content = markdown.taskContent(project.features[0].tasks[0]);
+  const note = content.blocks.find((/** @type {any} */ block) => block.type === "note");
+  assert.deepEqual(Array.from(note.items, (/** @type {any} */ item) => [item.text, Boolean(item.code)]), [["Check:", false], ["#### Not a group", true]]);
+  assert.deepEqual(Array.from(content.todos, (/** @type {any} */ todo) => todo.text), ["Todo"]);
+});
+
+test("an archived feature with open work opens as active with a warning and is saved without #Archived", () => {
+  for (const body of ["### Open\n- [ ] pending", "### Notes only\nText"]) {
+    const project = markdown.parse(`# P\n\n#Archived\n## Incomplete\n${body}`);
+    assert.equal(project.features[0].isArchived, false);
+    assert.deepEqual(Array.from(project.warnings, (/** @type {any} */ warning) => warning.lineNumber), [4]);
+    assert.match(project.warnings[0].message, /"Incomplete" is not complete and was opened as active/);
+    assert.doesNotMatch(markdown.serializeChecked(project), /#Archived/);
+  }
+});
+
+test("#Ignored applies only directly before a heading", () => {
+  const project = markdown.parse("# P\n\n## F\n### T\n#Ignored\nText\n\n### U\n#Ignored\n\n### V");
+  assert.deepEqual(Array.from(project.features[0].tasks, (/** @type {any} */ task) => [task.title, Boolean(task.ignored)]), [["T", false], ["U", false], ["V", true]]);
+  assert.deepEqual(Array.from(project.warnings, (/** @type {any} */ warning) => [warning.lineNumber, warning.message]), [[5, "#Ignored is only supported directly before a heading and was ignored."]]);
+});
+
+test("serializeChecked rejects a project that its file would read back differently", () => {
+  const source = "# P\n\n## F\n\n### T\n- [ ] Todo";
+  const unchanged = markdown.parse(source);
+  assert.equal(markdown.serializeChecked(unchanged), markdown.serialize(unchanged));
+  for (const lines of [["Text", "## Smuggled feature", "More"], ["### Smuggled task"], ["# Smuggled tab"], ["#Archived"], ["#Pin"], ["####"]]) {
+    const project = markdown.parse(source);
+    project.features[0].tasks[0].lines = lines;
+    assert.throws(() => markdown.serializeChecked(project), error => isMarkdownError(error), lines.join("\n"));
+  }
+  const renamed = markdown.parse(source);
+  renamed.features[0].title = "Ends with #";
+  assert.throws(() => markdown.serializeChecked(renamed), error => isMarkdownError(error));
+});
+
+test("editor checks name titles and lines that the file would read as structure", () => {
+  assert.equal(markdown.titleProblem("Port to C#"), "");
+  assert.equal(markdown.titleProblem("#hashtag first"), "");
+  assert.match(markdown.titleProblem("Fix issue #"), /cannot end with #/);
+  assert.equal(markdown.textProblem("- [ ] Todo\n#### Group\n#Info\nNote"), null);
+  assert.equal(markdown.textProblem("```\n#### Example\n#Archived\n```"), null);
+  for (const [text, line] of /** @type {Array<[string, number]>} */ ([["Text\n```js\n## Example", 2], ["```\n## Example\n```", 1], ["Text\n## Feature", 2], ["# Tab", 1], ["a\r\nb\r\n### Task", 3], ["#Archived", 1], [" #ignored", 1], ["#Pin", 1], ["####", 1], ["ok\n\u0001", 2]])) {
+    assert.equal(markdown.textProblem(text)?.line, line, text);
+  }
+});
+
+test("generated documents read back unchanged after their first save", () => {
+  const palette = ["", "## Feature", "## Port to C#", "## Closed ##", "### Task", "### Task C#", "#### Group", "#### Group C#", "- [ ] Open", "- [x] Done", "- [X] ~Done~", "- [ ] ~Struck~", "- ~Struck~", "- Bullet", "* Star", "    - Nested", "\t- Tab nested", "1. Ordered", "Paragraph", "  Indented", "#Info", "#Warn", "#Version", "- 1.0.0", "#Date", "- 2026-01-01 - 2026-02-01", "#Pinned", "#Ignored", "#Archived", "#Backlog", "# Tab A", "# Tab B", "  ", "> Quote", "```", "```js", "~~~", "````", "  ```", "| a | b |", "- [ ]", "  - [ ] Nested todo", "  - [x] ~Nested done~", "+ [x] Plus done"];
+  let seed = 7;
+  const random = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  let parsed = 0;
+  for (let run = 0; run < 4000; run++) {
+    const lines = ["# P"];
+    for (let count = 3 + Math.floor(random() * 25); count > 0; count--) lines.push(palette[Math.floor(random() * palette.length)]);
+    const newline = random() < .5 ? "\n" : "\r\n";
+    const source = (random() < .2 ? "﻿" : "") + lines.join(newline) + (random() < .5 ? newline : "");
+    let project;
+    try { project = markdown.parse(source); } catch (error) {
+      assert.ok(isMarkdownError(error), source);
+      continue;
+    }
+    parsed++;
+    const saved = markdown.serializeChecked(project);
+    assert.equal(markdown.serialize(markdown.parse(saved)), saved, source);
+  }
+  assert.ok(parsed > 500, `only ${parsed} generated documents parsed`);
+});
+
+test("a save writes unchanged tasks and feature headers exactly as they were read", () => {
+  const source = "# P\n\n## F\n#Info\n* note\n#Version\n* 1.0\n\n### Kept\n#### Group\n* [X] done\n- [ ] open\n\n\nText\n\n### Edited\n* [x] item";
+  const project = markdown.parse(source);
+  markdown.taskContent(project.features[0].tasks[0]);
+  project.features[0].tasks[1].lines = project.features[0].tasks[1].lines.concat("- [ ] new");
+  assert.equal(markdown.serializeChecked(project), "# P\n\n## F\n\n#Info\n* note\n#Version\n* 1.0\n\n### Kept\n\n#### Group\n* [X] done\n- [ ] open\n\n\nText\n\n### Edited\n\n- [x] ~item~\n- [ ] new");
+});
+
+test("a code block never reaches past a task heading, so an open fence cannot hide the tasks after it", () => {
+  const project = markdown.parse("# P\n\n## F\n\n### A\n\n```\ncode\n\n### B\n\n```js\nx\n```\n\n### C\n\n- [ ] c\n");
+  assert.deepEqual(Array.from(project.features[0].tasks, (/** @type {any} */ task) => task.title), ["A", "B", "C"]);
+  assert.deepEqual(Array.from(project.warnings, (/** @type {any} */ warning) => warning.lineNumber), [7]);
+  const later = markdown.parse("# P\n\n## F\n\n### A\n```\nx\n\n### B\n- [ ] b\n");
+  later.features[0].tasks[1].lines = ["- [ ] b", "```", "y", "```"];
+  assert.match(markdown.serializeChecked(later), /### A\n\n```\nx\n\n### B\n\n- \[ \] b\n```\ny\n```/);
+  const titled = markdown.parse("```\n# P\n\n## F\n\n### A\n\n- [ ] a\n");
+  titled.title = "Q";
+  assert.match(markdown.serializeChecked(titled), /^```\n\n# Q\n/);
+});
+
+test("text before the first list stays before the notes when a task is composed", () => {
+  const project = markdown.parse("# P\n\n## F\n\n### T\nPlain text\n\n#Warn\nw\n");
+  assert.deepEqual(Array.from(project.features[0].tasks[0].lines), ["Plain text", "", "#Warn", "w"]);
+  assert.deepEqual(Array.from(markdown.composeTaskLines({ markdown: "Intro\n- [ ] a\n\n#Info\ni", info: "", warn: "" })), ["Intro", "", "#Info", "i", "", "- [ ] a"]);
 });

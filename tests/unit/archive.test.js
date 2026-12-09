@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const load = require("./load-classic");
 
-const { archive } = load("domain/project.js");
+const { archive } = load("domain/timeline.js");
 /** @param {string} from @param {string} to */
 const span = (from, to) => [{ title: "Span", version: "", dates: [{ from, to }], tasks: [] }];
 /** @param {string} title @param {Array<{from: string, to: string}>} dates */

@@ -1,4 +1,4 @@
-window.MDManager = window.MDManager || {};
+window.MDManager = window.MDManager || /** @type {MDApp} */ ({});
 
 (function (app) {
   /**
@@ -142,8 +142,8 @@ window.MDManager = window.MDManager || {};
   function applyHeaderHeights() {
     const content = document.getElementById("content");
     if (content.hidden) return;
-    const titles = [...document.querySelectorAll("#content > .release .release-title")];
-    const headers = [...document.querySelectorAll("#content > .release > .release-header")];
+    const titles = [.../** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll("#content > .release .release-title"))];
+    const headers = [.../** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll("#content > .release > .release-header"))];
     const key = layoutKey();
     let cached = headerHeightCache.get(key);
     if (!cached) {
@@ -418,7 +418,7 @@ window.MDManager = window.MDManager || {};
     if (needs.headers) applyHeaderHeights();
     if (needs.titles && !backlogGeometryChanged) fitTitles();
     if (needs.scrollbars && !backlogGeometryChanged) {
-      const scrollAreas = [...document.querySelectorAll("#content > .release > .release-content, #backlog > .backlog-content")];
+      const scrollAreas = [.../** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll("#content > .release > .release-content, #backlog > .backlog-content"))];
       const overflows = scrollAreas.map(scrollArea => scrollArea.scrollHeight > scrollArea.clientHeight);
       const needsSpace = scrollAreas.map((scrollArea, index) => overflows[index] && scrollArea.offsetWidth - scrollArea.clientWidth < 9);
       scrollAreas.forEach((scrollArea, index) => {

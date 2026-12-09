@@ -1,9 +1,10 @@
 import { history, markdown } from "@zang3th/md-libs/core";
 import { modal } from "@zang3th/md-libs/ui";
 
-window.MDManager = window.MDManager || {};
+window.MDManager = window.MDManager || /** @type {MDApp} */ ({});
 
 (function (app) {
+  const grammar = app.grammar;
   /** @param {HTMLTextAreaElement} textarea @param {string} replacement @param {number} start @param {number} end @param {number} selectionStart @param {number} selectionEnd */
   function replaceText(textarea, replacement, start, end, selectionStart, selectionEnd) {
     textarea.setRangeText(replacement, start, end);
@@ -74,6 +75,12 @@ window.MDManager = window.MDManager || {};
     toggleWrappedSelection(textarea, "[", "](https://example.com)", "link text");
   }
 
+  /** @param {string} line */
+  function isListItem(line) {
+    const kind = grammar.lineKind(line).kind;
+    return kind === "todo" || kind === "bullet";
+  }
+
   /** @param {HTMLTextAreaElement} textarea */
   function toggleList(textarea) {
     let start = textarea.selectionStart;
@@ -84,16 +91,15 @@ window.MDManager = window.MDManager || {};
       const nextLine = textarea.value.indexOf("\n", end);
       const lineEnd = nextLine < 0 ? textarea.value.length : nextLine;
       const line = textarea.value.slice(lineStart, lineEnd);
-      if (/^\s*[-*+]\s+/.test(line)) {
+      if (isListItem(line)) {
         start = lineStart;
         end = lineEnd;
         selection = line;
       }
     }
     const lines = selection.split("\n");
-    const listLines = lines.map(line => /^(\s*)[-*+]\s+(?:\[[ xX]\]\s+)?(.*)$/.exec(line));
-    if (selection && listLines.every(Boolean)) {
-      const replacement = listLines.map(match => match ? `${match[1]}${match[2]}` : "").join("\n");
+    if (selection && lines.every(isListItem)) {
+      const replacement = lines.map(line => `${/^\s*/.exec(line)?.[0] || ""}${grammar.lineKind(line).text || ""}`).join("\n");
       replaceText(textarea, replacement, start, end, start, start + replacement.length);
       return;
     }
@@ -123,11 +129,6 @@ window.MDManager = window.MDManager || {};
 
   const escapeHtml = markdown.escapeHtml;
 
-  /** @param {string[]} lines */
-  function editorMarkdown(lines) {
-    return lines.join("\n").replace(/^(?:[ \t]*\n)+|(?:\n[ \t]*)+$/g, "");
-  }
-
   // Each token recurses into its own content, so a long run of markers such as `****...`
   // nests once per pair. Past this depth the remainder is escaped as plain text: real
   // Markdown never nests inline formatting anywhere near this far, while an unbounded
@@ -154,18 +155,12 @@ window.MDManager = window.MDManager || {};
 
   /** @param {string} value */
   function highlightMarkdown(value) {
-    let codeBlock = false;
-    return value.split("\n").map(line => {
-      if (/^\s*```/.test(line)) {
-        codeBlock = !codeBlock;
-        return `<span class="markdown-syntax-code">${escapeHtml(line)}</span>`;
-      }
-      if (codeBlock) return `<span class="markdown-syntax-code">${escapeHtml(line)}</span>`;
-      if (/^\s*#Info\s*$/i.test(line)) return `<span class="markdown-syntax-info">${escapeHtml(line)}</span>`;
-      if (/^\s*#Warn\s*$/i.test(line)) return `<span class="markdown-syntax-warn">${escapeHtml(line)}</span>`;
-      if (/^\s*#(?:Version|Date)\s*$/i.test(line)) return `<span class="markdown-syntax-tag">${escapeHtml(line)}</span>`;
-      if (/^####\s+.+?\s*#*\s*$/.test(line)) return `<span class="markdown-syntax-label">${escapeHtml(line)}</span>`;
-      return highlightInline(line);
+    const lines = value.split("\n");
+    return grammar.classify(lines).map((line, index) => {
+      const className = line.kind === "fence" || line.kind === "code" ? "markdown-syntax-code"
+        : line.kind === "marker" ? line.name === "info" || line.name === "warn" ? `markdown-syntax-${line.name}` : "markdown-syntax-tag"
+          : line.kind === "group" ? "markdown-syntax-label" : "";
+      return className ? `<span class="${className}">${escapeHtml(lines[index])}</span>` : highlightInline(lines[index]);
     }).join("\n");
   }
 
@@ -183,7 +178,7 @@ window.MDManager = window.MDManager || {};
     });
     if (action === "list") {
       const lineStart = textarea.value.lastIndexOf("\n", start - 1) + 1;
-      return /^\s*[-*+]\s+(?:\[[ xX]\]\s+)?/.test(textarea.value.slice(lineStart));
+      return isListItem(textarea.value.slice(lineStart).split("\n", 1)[0]);
     }
     if (action === "info" || action === "warn" || action === "version" || action === "date") {
       const lineStart = textarea.value.lastIndexOf("\n", start - 1) + 1;
@@ -240,19 +235,15 @@ window.MDManager = window.MDManager || {};
     const cursor = textarea.selectionStart;
     const lineStart = textarea.value.lastIndexOf("\n", cursor - 1) + 1;
     const lineBeforeCursor = textarea.value.slice(lineStart, cursor);
-    const match = /^(\s*)([-*+]\s+(?:\[[ xX]\]\s+)?)(.*)$/.exec(lineBeforeCursor);
-    if (!match) return;
+    const line = grammar.lineKind(lineBeforeCursor);
+    if (line.kind !== "todo" && line.kind !== "bullet") return;
     event.preventDefault();
-    if (!match[3].trim()) {
+    if (!line.text?.trim()) {
       replaceText(textarea, "", lineStart, cursor, lineStart, lineStart);
       return;
     }
-    const beforeLine = textarea.value.slice(0, lineStart);
-    const sectionMarker = Array.from(beforeLine.matchAll(/^\s*(#Info|#Warn|####\s+.+?)\s*$/gmi)).at(-1)?.[1] || "";
-    const taskNote = textarea.id === "taskEditorMarkdown" && /^#(?:Info|Warn)$/i.test(sectionMarker);
-    const todo = textarea.id === "taskEditorMarkdown" && !taskNote;
-    const marker = todo ? "- [ ] " : match[2].replace(/^[-*+]/, "-").replace(/\[[xX]\]/, "[ ]");
-    const insertion = `\n${todo ? "" : match[1]}${marker}`;
+    // The next item continues the list as it is: a todo after a todo, a plain item after a plain item, at the same depth.
+    const insertion = `\n${/^\s*/.exec(lineBeforeCursor)?.[0] || ""}${line.kind === "todo" ? "- [ ] " : "- "}`;
     replaceText(textarea, insertion, cursor, cursor, cursor + insertion.length, cursor + insertion.length);
   }
 
@@ -263,7 +254,7 @@ window.MDManager = window.MDManager || {};
     /** @type {HTMLInputElement | HTMLTextAreaElement | null} */
     let activeControl = null;
     const fields = /** @type {(HTMLInputElement | HTMLTextAreaElement)[]} */ ([...editorForm.querySelectorAll("input,textarea")]);
-    const formatButtons = toolbar.querySelectorAll("button[data-markdown-action]");
+    const formatButtons = /** @type {NodeListOf<HTMLButtonElement>} */ (toolbar.querySelectorAll("button[data-markdown-action]"));
     const markdownTextarea = /** @type {HTMLTextAreaElement} */ (toolbar.closest(".markdown-editor-shell")?.querySelector("textarea"));
     const highlight = /** @type {HTMLElement} */ (toolbar.closest(".markdown-editor-shell")?.querySelector(".markdown-highlight"));
     const undoButton = /** @type {HTMLButtonElement} */ (editorForm.querySelector('[data-editor-undo-system="undo"]'));
@@ -301,7 +292,7 @@ window.MDManager = window.MDManager || {};
         markup = escapeHtml(value);
       }
       // A textarea renders a final empty line for a trailing newline and a <pre> does not,
-      // which made this layer one line shorter and clamped its scrollTop. The trailing
+      // which would make this layer one line shorter and clamp its scrollTop. The trailing
       // break restores that line box and contributes nothing to textContent.
       highlight.innerHTML = `${markup}<br>`;
       highlightedValue = value;
@@ -311,7 +302,7 @@ window.MDManager = window.MDManager || {};
     // Throttled to at most one render per frame, rendering on the leading edge so a single
     // keystroke still updates the layer synchronously and anything reading it right after an
     // input sees the current text. Only input arriving faster than the display is collapsed,
-    // which is where the whole-document re-tokenisation used to pile up once per character.
+    // so that the whole-document tokenisation never runs more than once per frame.
     function scheduleHighlight() {
       if (markdownTextarea.value === highlightedValue) return;
       if (highlightFrame) return;
@@ -581,201 +572,163 @@ window.MDManager = window.MDManager || {};
     return { reset, deactivate };
   }
 
-  const dialog = /** @type {HTMLDialogElement} */ (document.getElementById("taskEditor"));
-  const form = /** @type {HTMLFormElement} */ (document.getElementById("taskEditorForm"));
-  const taskMarkdownEditing = setupMarkdownEditing(form, /** @type {HTMLElement} */ (document.getElementById("taskMarkdownToolbar")));
-  const titleInput = /** @type {HTMLInputElement} */ (document.getElementById("taskEditorTitle"));
-  const markdownInput = /** @type {HTMLTextAreaElement} */ (document.getElementById("taskEditorMarkdown"));
-  const projectLocation = document.getElementById("taskEditorProject");
-  const featureLocation = document.getElementById("taskEditorFeature");
-  const taskLocation = document.getElementById("taskEditorLocation");
-  const dirty = document.getElementById("taskEditorDirty");
-  const saveButton = document.getElementById("saveTaskEditor");
-  /** @type {((draft: {title: string, lines: string[]}) => void) | null} */
-  let saveDraft = null;
-  let commitUnchanged = false;
-  let initialTitle = "";
-  let initialMarkdown = "";
-
-  function updateDirtyState() {
-    const changed = titleInput.value !== initialTitle || markdownInput.value !== initialMarkdown;
-    dirty.hidden = !changed;
-    saveButton.classList.toggle("dirty", changed);
+  /**
+   * Reports the first part of a draft that the file could not hold at its field and returns whether the draft can be
+   * stored: a missing title, a title that a heading would read differently, or a line the parser would read as structure.
+   * @param {HTMLInputElement} title @param {HTMLTextAreaElement} body @param {"task" | "feature"} kind
+   */
+  function draftValid(title, body, kind) {
+    const name = title.value.trim();
+    const titleMessage = name ? app.markdown.titleProblem(name) : `A ${kind} title is required.`;
+    const bodyProblem = titleMessage ? null : app.markdown.textProblem(body.value);
+    title.setCustomValidity(titleMessage);
+    body.setCustomValidity(bodyProblem ? `Line ${bodyProblem.line}: ${bodyProblem.message}` : "");
+    if (titleMessage) title.reportValidity();
+    else if (bodyProblem) body.reportValidity();
+    return !titleMessage && !bodyProblem;
   }
 
-  function close() {
-    dialog.close();
-    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-    window.getSelection()?.removeAllRanges();
-    saveDraft = null;
-    commitUnchanged = false;
+  /** @param {HTMLInputElement} title @param {HTMLTextAreaElement} body */
+  function clearDraftValidity(title, body) {
+    title.setCustomValidity("");
+    body.setCustomValidity("");
   }
+
+  /**
+   * One editor dialog: a title, a Markdown body, and the location it edits. Its element ids start with `prefix`.
+   * @param {"task" | "feature"} kind @param {string} bodyId
+   */
+  function draftDialog(kind, bodyId) {
+    const prefix = `${kind}Editor`;
+    /** @param {string} suffix */
+    const element = suffix => /** @type {HTMLElement} */ (document.getElementById(`${prefix}${suffix}`));
+    const dialog = /** @type {HTMLDialogElement} */ (element(""));
+    const form = /** @type {HTMLFormElement} */ (element("Form"));
+    const editing = setupMarkdownEditing(form, /** @type {HTMLElement} */ (document.getElementById(`${kind}MarkdownToolbar`)));
+    const titleInput = /** @type {HTMLInputElement} */ (element("Title"));
+    const bodyInput = /** @type {HTMLTextAreaElement} */ (document.getElementById(bodyId));
+    const dirty = element("Dirty");
+    const capitalized = kind === "task" ? "Task" : "Feature";
+    const saveButton = /** @type {HTMLElement} */ (document.getElementById(`save${capitalized}Editor`));
+    /** @type {((draft: {title: string, body: string}) => void) | null} */
+    let saveDraft = null;
+    let commitUnchanged = false;
+    let initialTitle = "";
+    let initialBody = "";
+
+    function close() {
+      dialog.close();
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      window.getSelection()?.removeAllRanges();
+      saveDraft = null;
+      commitUnchanged = false;
+    }
+
+    /**
+     * @param {{title: string, body: string, project: string, feature: string, onSave: (draft: {title: string, body: string}) => void, isNew: boolean}} draft
+     * `onSave` runs after the dialog closed, and only for a new item or a changed draft.
+     */
+    function open({ title, body, project, feature, onSave, isNew }) {
+      initialTitle = title;
+      initialBody = body;
+      titleInput.value = title;
+      bodyInput.value = body;
+      element("Project").textContent = project;
+      element("Feature").textContent = feature;
+      dirty.hidden = true;
+      saveButton.classList.remove("dirty");
+      editing.reset();
+      clearDraftValidity(titleInput, bodyInput);
+      saveDraft = onSave;
+      commitUnchanged = isNew;
+      dialog.showModal();
+      dialog.focus();
+    }
+
+    form.addEventListener("input", () => {
+      const changed = titleInput.value !== initialTitle || bodyInput.value !== initialBody;
+      dirty.hidden = !changed;
+      saveButton.classList.toggle("dirty", changed);
+    });
+    form.addEventListener("keydown", event => {
+      if (event.key === "Escape" && (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement)) {
+        event.preventDefault();
+        event.stopPropagation();
+        event.target.blur();
+        editing.deactivate();
+        dialog.focus();
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+        event.preventDefault();
+        form.requestSubmit();
+      }
+    });
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      if (!draftValid(titleInput, bodyInput, kind)) return;
+      const title = titleInput.value.trim();
+      const body = bodyInput.value;
+      const commit = saveDraft;
+      const changed = commitUnchanged || title !== initialTitle || body !== initialBody;
+      close();
+      if (changed) commit?.({ title, body });
+    });
+    titleInput.addEventListener("input", () => titleInput.setCustomValidity(""));
+    bodyInput.addEventListener("input", () => bodyInput.setCustomValidity(""));
+    titleInput.addEventListener("keydown", event => {
+      if (event.key === "Tab" && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        event.preventDefault();
+        bodyInput.focus();
+        bodyInput.setSelectionRange(0, 0);
+        bodyInput.scrollTop = 0;
+        bodyInput.scrollLeft = 0;
+      }
+    });
+    document.getElementById(`cancel${capitalized}Editor`).addEventListener("click", close);
+    document.getElementById(`close${capitalized}Editor`).addEventListener("click", close);
+    dialog.addEventListener("cancel", event => {
+      event.preventDefault();
+      close();
+    });
+    modal.closeOnBackdrop({ dialog, close });
+    return { open, close, isOpen: () => dialog.open };
+  }
+
+  const taskEditor = draftDialog("task", "taskEditorMarkdown");
+  const featureEditor = draftDialog("feature", "featureEditorMetadata");
+  const taskLocation = /** @type {HTMLElement} */ (document.getElementById("taskEditorLocation"));
 
   /** @param {MDTask} task @param {{project: string, feature: string}} location @param {(draft: {title: string, lines: string[]}) => void} onSave @param {boolean} [isNew] */
   function open(task, location, onSave, isNew = false) {
-    initialTitle = task.title;
-    initialMarkdown = editorMarkdown(task.lines);
-    titleInput.value = initialTitle;
-    markdownInput.value = initialMarkdown;
-    projectLocation.textContent = location.project;
-    featureLocation.textContent = location.feature;
     taskLocation.textContent = task.title;
-    dirty.hidden = true;
-    saveButton.classList.remove("dirty");
-    taskMarkdownEditing.reset();
-    saveDraft = onSave;
-    commitUnchanged = isNew;
-    dialog.showModal();
-    dialog.focus();
-  }
-
-  form.addEventListener("input", updateDirtyState);
-  form.addEventListener("keydown", event => {
-    if (event.key === "Escape" && (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement)) {
-      event.preventDefault();
-      event.stopPropagation();
-      event.target.blur();
-      taskMarkdownEditing.deactivate();
-      dialog.focus();
-      return;
-    }
-    if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
-      event.preventDefault();
-      form.requestSubmit();
-    }
-  });
-  form.addEventListener("submit", event => {
-    event.preventDefault();
-    const title = titleInput.value.trim();
-    if (!title) {
-      titleInput.setCustomValidity("A task title is required.");
-      titleInput.reportValidity();
-      return;
-    }
-    titleInput.setCustomValidity("");
-    const commit = saveDraft;
-    const lines = app.markdown.composeTaskLines({ markdown: markdownInput.value, info: "", warn: "" });
-    const draft = { title, lines };
-    const changed = commitUnchanged || title !== initialTitle || markdownInput.value !== initialMarkdown;
-    close();
-    if (changed) commit?.(draft);
-  });
-  titleInput.addEventListener("input", () => titleInput.setCustomValidity(""));
-  titleInput.addEventListener("keydown", event => {
-    if (event.key === "Tab" && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
-      event.preventDefault();
-      markdownInput.focus();
-      markdownInput.setSelectionRange(0, 0);
-      markdownInput.scrollTop = 0;
-      markdownInput.scrollLeft = 0;
-    }
-  });
-  document.getElementById("cancelTaskEditor").addEventListener("click", close);
-  document.getElementById("closeTaskEditor").addEventListener("click", close);
-  dialog.addEventListener("cancel", event => {
-    event.preventDefault();
-    close();
-  });
-  modal.closeOnBackdrop({ dialog, close });
-
-  const featureDialog = /** @type {HTMLDialogElement} */ (document.getElementById("featureEditor"));
-  const featureForm = /** @type {HTMLFormElement} */ (document.getElementById("featureEditorForm"));
-  const featureMarkdownEditing = setupMarkdownEditing(featureForm, /** @type {HTMLElement} */ (document.getElementById("featureMarkdownToolbar")));
-  const featureTitle = /** @type {HTMLInputElement} */ (document.getElementById("featureEditorTitle"));
-  const featureMetadata = /** @type {HTMLTextAreaElement} */ (document.getElementById("featureEditorMetadata"));
-  const featureDirty = document.getElementById("featureEditorDirty");
-  const featureSave = document.getElementById("saveFeatureEditor");
-  let initialFeature = "";
-  /** @type {((draft: {title: string, metadata: string, info: string, warn: string}) => void) | null} */
-  let saveFeature = null;
-  let commitUnchangedFeature = false;
-
-  function featureDraft() {
-    return { title: featureTitle.value, metadata: featureMetadata.value, info: "", warn: "" };
-  }
-
-  function closeFeature() {
-    featureDialog.close();
-    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-    window.getSelection()?.removeAllRanges();
-    saveFeature = null;
-    commitUnchangedFeature = false;
+    taskEditor.open({
+      title: task.title,
+      body: task.lines.join("\n"),
+      ...location,
+      isNew,
+      onSave: ({ title, body }) => onSave({ title, lines: app.markdown.composeTaskLines({ markdown: body, info: "", warn: "" }) })
+    });
   }
 
   /** @param {MDProject} project @param {MDFeature} feature @param {(draft: {title: string, metadata: string, info: string, warn: string}) => void} onSave @param {boolean} [isNew] */
   function openFeature(project, feature, onSave, isNew = false) {
-    featureTitle.value = feature.title;
-    featureMetadata.value = editorMarkdown(feature.headerLines);
-    initialFeature = JSON.stringify(featureDraft());
-    document.getElementById("featureEditorProject").textContent = project.title;
-    document.getElementById("featureEditorFeature").textContent = feature.title;
-    featureDirty.hidden = true;
-    featureSave.classList.remove("dirty");
-    featureMarkdownEditing.reset();
-    saveFeature = onSave;
-    commitUnchangedFeature = isNew;
-    featureDialog.showModal();
-    featureDialog.focus();
+    featureEditor.open({
+      title: feature.title,
+      body: feature.headerLines.join("\n"),
+      project: project.title,
+      feature: feature.title,
+      isNew,
+      onSave: ({ title, body }) => onSave({ title, metadata: body, info: "", warn: "" })
+    });
   }
-
-  featureForm.addEventListener("input", () => {
-    const changed = JSON.stringify(featureDraft()) !== initialFeature;
-    featureDirty.hidden = !changed;
-    featureSave.classList.toggle("dirty", changed);
-  });
-  featureForm.addEventListener("keydown", event => {
-    if (event.key === "Escape" && (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement)) {
-      event.preventDefault();
-      event.stopPropagation();
-      event.target.blur();
-      featureMarkdownEditing.deactivate();
-      featureDialog.focus();
-      return;
-    }
-    if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
-      event.preventDefault();
-      featureForm.requestSubmit();
-    }
-  });
-  featureForm.addEventListener("submit", event => {
-    event.preventDefault();
-    const title = featureTitle.value.trim();
-    if (!title) {
-      featureTitle.setCustomValidity("A feature title is required.");
-      featureTitle.reportValidity();
-      return;
-    }
-    featureTitle.setCustomValidity("");
-    const commit = saveFeature;
-    const draft = { ...featureDraft(), title };
-    const changed = commitUnchangedFeature || JSON.stringify(draft) !== initialFeature;
-    closeFeature();
-    if (changed) commit?.(draft);
-  });
-  featureTitle.addEventListener("input", () => featureTitle.setCustomValidity(""));
-  featureTitle.addEventListener("keydown", event => {
-    if (event.key === "Tab" && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
-      event.preventDefault();
-      featureMetadata.focus();
-      featureMetadata.setSelectionRange(0, 0);
-      featureMetadata.scrollTop = 0;
-      featureMetadata.scrollLeft = 0;
-    }
-  });
-  document.getElementById("cancelFeatureEditor").addEventListener("click", closeFeature);
-  document.getElementById("closeFeatureEditor").addEventListener("click", closeFeature);
-  featureDialog.addEventListener("cancel", event => {
-    event.preventDefault();
-    closeFeature();
-  });
-  modal.closeOnBackdrop({ dialog: featureDialog, close: closeFeature });
 
   app.editor = {
     open,
     openFeature,
     close() {
-      if (dialog.open) close();
-      if (featureDialog.open) closeFeature();
+      if (taskEditor.isOpen()) taskEditor.close();
+      if (featureEditor.isOpen()) featureEditor.close();
     }
   };
 })(window.MDManager);

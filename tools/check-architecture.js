@@ -45,8 +45,9 @@ function checkArchitecture(root) {
     [/\bapp\.files\b|\bapp\.markdown\.(?:parse|serialize)\b/, "UI files must not call persistence or Markdown read/write operations directly"]
   ]);
   checker.forbid(uiFiles, "ARCH-UI-002", [
-    [/\b(?:project\.features|feature\.tasks|task\.lines)[^;\n]*\.(?:copyWithin|fill|pop|push|reverse|shift|sort|splice|unshift)\s*\(/, "UI files must use domain operations instead of mutating persistent collections"],
-    [/\b(?:project|feature|task)\.(?:title|headerLines|version|dates|notes|features|tasks|lines|isBacklog|ignored)\s*(?:=|\+\+|--)/, "UI files must use domain operations instead of assigning persistent fields"]
+    [/\.(?:features|tasks|lines|headerLines|notes|dates|tabs)\b[^;\n]*\.(?:copyWithin|fill|pop|push|reverse|shift|sort|splice|unshift)\s*\(/, "UI files must use domain operations instead of mutating persistent collections, whatever the object is called"],
+    [/\b(?:project|feature|task)\.(?:title|features|tasks)\s*(?:=|\+\+|--)/, "UI files must use domain operations instead of assigning persistent fields"],
+    [/(?<!dataset)\.(?:headerLines|version|dates|notes|lines|tasks|features|isBacklog|isArchived|isPinned|ignored|tab)\s*(?:\[[^\]\n]*\])?\s*(?:=(?![=>])|\+\+|--)/, "UI files must use domain operations instead of assigning persistent fields, whatever the object is called"]
   ]);
   checker.forbid(["ui/render.js"], "ARCH-RENDER-001", [
     [/\bapp\.(?:domain|files|notifications|sounds|editor)\b/, "render.js may render derived state but must not perform business, persistence, notification, sound, or editor operations"],

@@ -42,4 +42,16 @@ function dismissNotifications(page) {
   return page.locator("#notifications").evaluate(node => node.replaceChildren());
 }
 
-module.exports = { test, expect, appUrl, settleLayout, dismissNotifications };
+/** Opens `source` as the project file; saves land in window.__savedMarkdown. @param {import("@playwright/test").Page} page @param {string} source */
+async function openMarkdown(page, source) {
+  await page.goto(appUrl);
+  await page.evaluate(markdown => {
+    window.MDManager.files.open = async () => ({ handle: { name: "Project.md" }, markdown });
+    window.MDManager.files.remember = async () => {};
+    window.MDManager.files.save = async (/** @type {unknown} */ _handle, /** @type {string} */ value) => { window.__savedMarkdown = value; };
+  }, source);
+  await page.locator("#openFile").click();
+  await expect(page.locator("#projectTitle")).toHaveText(source.match(/^# (.+)/)?.[1] || "");
+}
+
+module.exports = { test, expect, appUrl, settleLayout, dismissNotifications, openMarkdown };

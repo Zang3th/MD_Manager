@@ -1,4 +1,4 @@
-window.MDManager = window.MDManager || {};
+window.MDManager = window.MDManager || /** @type {MDApp} */ ({});
 
 (function (app) {
   /** @param {Array<{checked: boolean}>} entries */
@@ -14,15 +14,16 @@ window.MDManager = window.MDManager || {};
     };
   }
 
+  /** Done when every entry is checked, active when some are, open otherwise. @param {Array<{checked: boolean}>} entries @returns {"done" | "active" | "open"} */
+  function state(entries) {
+    const current = progress(entries);
+    return current.complete ? "done" : current.inProgress ? "active" : "open";
+  }
+
   /** @template T @param {T[]} items @param {(item: T) => Array<{checked: boolean}>} entriesFor */
   function counts(items, entriesFor) {
     const result = { done: 0, active: 0, open: 0 };
-    items.forEach(item => {
-      const state = progress(entriesFor(item));
-      if (state.complete) result.done++;
-      else if (state.inProgress) result.active++;
-      else result.open++;
-    });
+    items.forEach(item => { result[state(entriesFor(item))]++; });
     return result;
   }
 
@@ -124,5 +125,5 @@ window.MDManager = window.MDManager || {};
     return { count: sample, excluded, meanDays: sample ? totalDays / sample : null, minDays: sample ? minDays : null, maxDays: sample ? maxDays : null, points: Array.from(points.values()), bins, sizeScale: chartScale(maxSize), durationScale: chartScale(maxDays), frequencyScale: chartScale(maxFrequency) };
   }
 
-  app.status = { progress, counts, statistics, overview, charts };
+  app.status = { progress, state, counts, statistics, overview, charts };
 })(window.MDManager);

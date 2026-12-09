@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const load = require("./load-classic");
 
-const { templates } = load("io/markdown.js", "io/templates.js");
+const { templates } = load("domain/grammar.js", "io/markdown.js", "io/templates.js");
 const root = path.resolve(__dirname, "../..");
 
 test("bundled template sources match their Markdown files and parse as their target types", () => {

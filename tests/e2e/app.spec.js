@@ -833,7 +833,8 @@ test("tag content renders nested lists, code, and URLs while task todos stay fla
   await taskLink.evaluate(link => link.addEventListener("click", event => { event.preventDefault(); link.dataset.clicked = "true"; }, { once: true }));
   await taskLink.click();
   await expect(taskLink).toHaveAttribute("data-clicked", "true");
-  await expect(card.locator(".todo-item")).toHaveCount(3);
+  await expect(card.locator(".todo-item")).toHaveCount(2);
+  await expect(card.locator(".text-list li")).toHaveText("Minus");
   const todoOffsets = await card.locator(".todo-item").evaluateAll(items => items.map(item => item.getBoundingClientRect().left));
   expect(new Set(todoOffsets.map(offset => Math.round(offset))).size).toBe(1);
 });
@@ -860,7 +861,7 @@ test("a task paragraph after a blank line renders inside the tag above it and su
   const card = page.locator(".card");
   await card.locator(".card-header").click();
   await expect(card.locator(".task-warn p")).toHaveText("Still part of the warning.");
-  await expect(card.locator(".task-blocks > p")).toHaveText("Plain task text.");
+  await expect(card.locator(".task-blocks .todo-description")).toHaveText("Plain task text.");
   await expect(card.locator(".todo-item")).toHaveCount(1);
   await expect(card.locator(".todo-text")).toHaveText("A real todo");
 
@@ -874,7 +875,7 @@ test("a task paragraph after a blank line renders inside the tag above it and su
   await page.locator("#saveTaskEditor").click();
   await expect(editor).toBeHidden();
   await expect(card.locator(".task-warn p")).toHaveText("Still part of the warning.");
-  await expect(card.locator(".task-blocks > p")).toHaveText("Plain task text.");
+  await expect(card.locator(".task-blocks .todo-description")).toHaveText("Plain task text.");
 });
 
 test("feature Info and Warn use the card vertical spacing rhythm", async ({ page }) => {
@@ -1355,9 +1356,9 @@ test("Markdown fields continue and finish lists while formatting shortcuts wrap 
   await textarea.press("Enter");
   await textarea.type("second");
   await textarea.press("Enter");
-  await expect(textarea).toHaveValue("- first\n- [ ] second\n- [ ] ");
+  await expect(textarea).toHaveValue("- first\n- second\n- ");
   await textarea.press("Enter");
-  await expect(textarea).toHaveValue("- first\n- [ ] second\n");
+  await expect(textarea).toHaveValue("- first\n- second\n");
 
   await textarea.fill("- [x] done");
   await textarea.press("End");
@@ -1367,7 +1368,7 @@ test("Markdown fields continue and finish lists while formatting shortcuts wrap 
   await textarea.fill("  + [x] nested todo");
   await textarea.press("End");
   await textarea.press("Enter");
-  await expect(textarea).toHaveValue("  + [x] nested todo\n- [ ] ");
+  await expect(textarea).toHaveValue("  + [x] nested todo\n  - [ ] ");
 
   await textarea.fill("#Info\n  * nested note");
   await textarea.press("End");
@@ -1520,9 +1521,9 @@ test("New button and task buttons create features and tasks through existing edi
   await addFeature.click();
   await page.locator("#newFeature").click();
   await page.evaluate(() => {
-    const serialize = window.MDManager.markdown.serialize;
+    const serialize = window.MDManager.markdown.serializeChecked;
     window.__serializationCount = 0;
-    window.MDManager.markdown.serialize = (/** @type {unknown} */ project) => {
+    window.MDManager.markdown.serializeChecked = (/** @type {unknown} */ project) => {
       window.__serializationCount += 1;
       return serialize(project);
     };
@@ -1640,7 +1641,7 @@ test("an empty Workspace uses the start-screen empty message even when a Backlog
   await expect(page.locator("#toggleBacklog")).toBeEnabled();
 });
 
-test("task editor opens in the foreground and saves title and Markdown as one undo step", async ({ page }) => {
+test("task editor opens in the foreground, refuses structure lines, and saves title and Markdown as one undo step", async ({ page }) => {
   await openFixture(page);
   const card = page.locator("#content .card").first();
   const header = card.locator(".card-header");
@@ -1656,6 +1657,10 @@ test("task editor opens in the foreground and saves title and Markdown as one un
   expect(width / viewportWidth).toBeGreaterThan(.55);
   expect(width / viewportWidth).toBeLessThan(.65);
   await expect(page.locator("#taskEditorMarkdown")).not.toHaveValue(/\n$/);
+  await page.locator("#taskEditorMarkdown").fill("Text\n## Smuggled feature");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeVisible();
+  await expect.poll(() => page.locator("#taskEditorMarkdown").evaluate(node => /** @type {HTMLTextAreaElement} */ (node).validationMessage)).toMatch(/^Line 2: /);
   await page.locator("#taskEditorTitle").fill("Edited Task");
   await page.locator("#taskEditorMarkdown").fill("**Next**\n- [ ] added todo\n\n#Info\nEdited content\n\n#Warn\nReview this task");
   await expect(page.locator("#taskEditorDirty")).toBeVisible();
@@ -3006,9 +3011,9 @@ test("backlog tasks use the scrollbar space only when the backlog overflows", as
 test("checking a todo updates progress, dirty state, save output, undo, and redo", async ({ page }) => {
   await openFixture(page);
   await page.evaluate(() => {
-    const serialize = window.MDManager.markdown.serialize;
+    const serialize = window.MDManager.markdown.serializeChecked;
     window.__serializationCount = 0;
-    window.MDManager.markdown.serialize = (/** @type {unknown} */ project) => {
+    window.MDManager.markdown.serializeChecked = (/** @type {unknown} */ project) => {
       window.__serializationCount += 1;
       return serialize(project);
     };
@@ -3058,7 +3063,7 @@ test("global keyboard shortcuts open files and undo and redo project changes", a
   await expect.poll(() => page.evaluate(() => window.__openCount)).toBe(1);
 });
 
-test("deleting a task updates the model and undo restores it", async ({ page }) => {
+test("deleting a task updates the model, quick successive deletes remove the clicked tasks, and undo restores them", async ({ page }) => {
   await openFixture(page);
   const task = page.locator(".card").first();
   await task.locator(".card-header").hover();
@@ -3068,6 +3073,17 @@ test("deleting a task updates the model and undo restores it", async ({ page }) 
   await expect(page.locator(".notification-body").last()).toHaveText("Started Task deleted.");
   await page.locator("#undoChange").click();
   await expect(page.locator("#content .card")).toHaveCount(3);
+
+  // The second click lands while the first removal still animates.
+  await page.evaluate(() => {
+    const buttons = /** @type {HTMLElement[]} */ ([...document.querySelectorAll('#content [data-delete="task"]')]);
+    buttons[0].click();
+    buttons[1].click();
+  });
+  await expect(page.locator("#content .card .card-title")).toHaveText(["Empty Task"]);
+  await page.locator("#undoChange").click();
+  await page.locator("#undoChange").click();
+  await expect(page.locator("#content .card .card-title")).toHaveText(["Started Task", "Complete Task", "Empty Task"]);
 });
 
 test("adding and immediately deleting a task or feature returns to the saved state", async ({ page }) => {
@@ -3160,7 +3176,7 @@ test("letter shortcuts are disabled in edit dialogs", async ({ page }) => {
 test("long titles remain clipped to their headers and scroll only on hover", async ({ page }) => {
   await openFixture(page);
   const title = page.locator(".release-title").first();
-  await title.evaluate(node => { node.dataset.fullTitle = "An extremely long feature title that cannot fit into the available header width"; window.MDManager.render.fitTitles(); });
+  await title.evaluate(node => { node.dataset.fullTitle = "An extremely long feature title that cannot fit into the available header width"; window.MDManager.layout.fitTitles(); });
   const heading = title.locator("..");
   await heading.hover();
   await expect(title).toHaveClass(/title-scroll/);
@@ -3191,4 +3207,14 @@ test("Workspace feature and task widths do not grow with 4K viewports", async ({
   const normal = await widths();
   await page.setViewportSize({ width: 3840, height: 2160 });
   expect(await widths()).toEqual(normal);
+});
+
+test("view shortcuts on the start screen leave its controls as they are", async ({ page }) => {
+  await page.goto(appUrl);
+  await expect(page.locator("body")).toHaveClass(/start-view/);
+  const controls = ["#workspaceZoom", "#backlog", "#archive", "#projectStats"];
+  const before = await Promise.all(controls.map(selector => page.locator(selector).isVisible()));
+  for (const key of ["s", "b", "a", "w"]) await page.keyboard.press(key);
+  expect(await Promise.all(controls.map(selector => page.locator(selector).isVisible()))).toEqual(before);
+  await expect(page.locator("#workspaceZoom")).toBeHidden();
 });

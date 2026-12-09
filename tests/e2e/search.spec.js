@@ -343,7 +343,8 @@ test("an archive result switches the view and lands on the task row inside float
   await search(page, "Complete the date-based archive fixture");
   await page.keyboard.press("Enter");
 
-  await expect(page.locator("body")).toHaveClass(/archive-view-active/);
+  await expect(page.locator("#archive")).toBeVisible();
+  await expect(page.locator("#content")).toBeHidden();
   const feature = page.locator("#archive .archive-feature").filter({ hasText: "Archived Date Fixture" });
   await expect(feature.locator(".archive-feature-toggle")).toHaveClass(/is-popover-anchor/);
   const task = page.locator("#archive .archive-popover-tasks li.search-hit");

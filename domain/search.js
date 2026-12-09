@@ -1,6 +1,6 @@
 import { markdown, search } from "@zang3th/md-libs/core";
 
-window.MDManager = window.MDManager || {};
+window.MDManager = window.MDManager || /** @type {MDApp} */ ({});
 
 (function (app) {
   /** @type {Record<MDSearchKind, number>} */
@@ -12,13 +12,7 @@ window.MDManager = window.MDManager || {};
   // between the characters the user types, which destroys the contiguity bonus and shifts every highlight.
   // Matching, ranking and narrowing are MD_Libs core/search; this module builds the index of a project.
 
-  /** @param {Array<{checked: boolean}>} todos @returns {MDSearchState} */
-  function progressState(todos) {
-    if (!todos.length) return "open";
-    const done = todos.filter(todo => todo.checked).length;
-    if (done === todos.length) return "done";
-    return done > 0 ? "active" : "open";
-  }
+  const progressState = /** @type {(todos: Array<{checked: boolean}>) => MDSearchState} */ (app.status.state);
 
   /**
    * @param {MDSearchKind} kind @param {MDSearchBadge} badge @param {string} source
@@ -29,6 +23,11 @@ window.MDManager = window.MDManager || {};
     const text = markdown.plainText(source);
     if (!text) return null;
     return { kind, badge, text, ...rest };
+  }
+
+  /** The searchable texts of a text block, one per element that `ui/render.js` emits for it. @param {MDTextBlock} block */
+  function blockTexts(block) {
+    return block.type === "list" ? block.items.map(listItem => listItem.text) : [block.text];
   }
 
   /**
@@ -93,10 +92,6 @@ window.MDManager = window.MDManager || {};
             });
             continue;
           }
-          if (block.type === "paragraph") {
-            add(item("text", "text", block.text, { ...taskAnchor, itemIndex: paragraphIndex++ }));
-            continue;
-          }
           if (block.title) {
             // `ui/render.js` emits a `.todo-separator` for exactly the titled groups, in
             // block order, so this ordinal addresses the rendered heading.
@@ -104,8 +99,8 @@ window.MDManager = window.MDManager || {};
             groupIndex++;
           }
           for (const section of block.sections) {
-            for (const description of section.descriptions) {
-              add(item("text", "text", description.text, {
+            for (const text of section.descriptions.flatMap(blockTexts)) {
+              add(item("text", "text", text, {
                 ...taskAnchor,
                 itemIndex: paragraphIndex++,
                 breadcrumb: block.title ? [feature.title, task.title, block.title] : taskAnchor.breadcrumb

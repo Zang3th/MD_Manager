@@ -1,7 +1,7 @@
 import Sortable from "sortablejs/Sortable.min.js";
-import { keymap, modal, popover as floating, segmented, sortable } from "@zang3th/md-libs/ui";
+import { keymap, popover as floating, sortable } from "@zang3th/md-libs/ui";
 
-window.MDManager = window.MDManager || {};
+window.MDManager = window.MDManager || /** @type {MDApp} */ ({});
 
 (function (app) {
   /** @param {string} id */
@@ -27,10 +27,6 @@ window.MDManager = window.MDManager || {};
   const tabViewStates = new WeakMap();
   /** A drag in the switcher ends with a click on its entry, which must not select that tab. */
   let tabDragged = false;
-  const tabDialog = /** @type {HTMLDialogElement} */ (byId("tabDialog"));
-  /** @type {((first: string, second: string) => string) | null} */
-  let tabDialogSubmit = null;
-  /** @typedef {{kind: "task", value: MDTask, source: MDTask, expanded: boolean} | {kind: "feature", value: MDFeature, source: MDFeature, taskExpanded: boolean[], noteExpanded: boolean[]}} ClipboardEntry */
   /** @type {MDProject | null} */
   let project = null;
   /** @type {((action: MDUndoAction, options?: {render?: boolean}) => boolean) | null} */
@@ -56,7 +52,7 @@ window.MDManager = window.MDManager || {};
   let activeTab = null;
   /** @type {((tab: MDTab | null) => void) | null} */
   let selectTab = null;
-  /** @type {((changes: MDViewOptions, viewState: MDViewState) => void) | null} */
+  /** @type {((option: keyof MDViewOptions, viewState: MDViewState) => void) | null} */
   let viewOptionsChanged = null;
   /** @type {(() => void) | null} */
   let undo = null;
@@ -71,12 +67,6 @@ window.MDManager = window.MDManager || {};
   let clockInterval = null;
   /** @type {HTMLElement | null} */
   let hoveredElement = null;
-  /** @type {ClipboardEntry[]} */
-  let clipboard = [];
-  /** @type {HTMLElement[]} */
-  let clipboardIndicators = [];
-  /** @type {number | null} */
-  let clipboardPositionFrame = null;
   /** @type {{x: number, y: number} | null} */
   let lastPointer = null;
   /** @type {number | null} */
@@ -96,261 +86,72 @@ window.MDManager = window.MDManager || {};
   let archivePopoverAnchor = null;
   /** @type {number | null} */
   let archivePopoverFrame = null;
-  /** @type {{anchor: HTMLElement, label: HTMLElement} | null} */
-  let archiveObjectLabel = null;
-  /** @type {number | null} */
-  let archiveCrosshairFrame = null;
-  /** @type {{timeline: HTMLElement, scroller: HTMLElement, scrollLeft: number, plotLeft: number, plotWidth: number, plotStartDay: number, spanDays: number, readoutWidth: number, minorWidth: number, day: number | null, clientX: number, line: SVGPathElement, readout: HTMLElement, readoutText: Text} | null} */
-  let archiveCrosshairState = null;
+  const archivePointer = app.archivePointer.create({ schedulePosition: () => scheduleArchivePopoverPosition() });
+  const clipboard = app.clipboard.create({
+    project: () => project,
+    activeTab: () => activeTab,
+    canAddFeatures,
+    perform,
+    captureViewState,
+    renderedViewState,
+    copyViewState,
+    featureTaskChange,
+    animate,
+    pasted() { hoveredElement = null; }
+  });
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-  const clipboardIndicatorTemplate = /** @type {HTMLTemplateElement} */ (document.getElementById("clipboardIndicatorTemplate"));
-  const clipboardResizeObserver = new ResizeObserver(scheduleClipboardPosition);
-  const clipboardMutationObserver = new MutationObserver(scheduleClipboardPosition);
-  let clipboardTracking = false;
-  const statisticsDialog = /** @type {HTMLDialogElement} */ (document.getElementById("statisticsDialog"));
-  const chartDetails = document.getElementById("chartDetails");
-  /** @type {MDStatisticsCharts | null} */
-  let statisticsData = null;
-  /** @type {Array<{element: Element, kind: "scatter" | "histogram", width: number, height: number}>} */
-  let statisticsPlots = [];
-  /** @type {Element | null} */
-  let chartMark = null;
-  /** @type {number | null} */
-  let statisticsFrame = null;
-  /** @type {number | null} */
-  let chartHideTimer = null;
-  const statisticsObserver = new ResizeObserver(scheduleStatisticsLayout);
-
-  function hideChartDetails() {
-    if (chartHideTimer !== null) window.clearTimeout(chartHideTimer);
-    chartHideTimer = null;
-    chartMark?.setAttribute("aria-expanded", "false");
-    chartMark?.removeAttribute("aria-describedby");
-    chartMark = null;
-    chartDetails.hidden = true;
-  }
-
-  function layoutStatistics() {
-    statisticsFrame = null;
-    if (!statisticsDialog.open || !statisticsData) return;
-    // Read both plots together, then render only the geometries that actually changed.
-    const sizes = statisticsPlots.map(plot => ({ plot, width: Math.floor(plot.element.clientWidth), height: Math.floor(plot.element.clientHeight) }));
-    const resized = sizes.filter(size => size.width !== size.plot.width || size.height !== size.plot.height);
-    if (resized.length) {
-      hideChartDetails();
-      for (const { plot, width, height } of resized) {
-        plot.width = width;
-        plot.height = height;
-        app.render.statisticsPlot(statisticsData, plot.kind, width, height, plot.element);
-      }
-      return;
-    }
-    if (!chartMark || chartDetails.hidden) return;
-    const anchor = chartMark.getBoundingClientRect();
-    const popup = chartDetails.getBoundingClientRect();
-    const bounds = statisticsDialog.getBoundingClientRect();
-    const { left, top } = floating.place(anchor, popup, bounds, { side: "right", gap: 10, margin: 12 });
-    chartDetails.style.left = `${Math.round(left)}px`;
-    chartDetails.style.top = `${Math.round(top)}px`;
-    chartDetails.classList.add("is-positioned");
-  }
-
-  function scheduleStatisticsLayout() {
-    if (statisticsDialog.open && statisticsFrame === null) statisticsFrame = requestAnimationFrame(layoutStatistics);
-  }
-
-  /** @param {Element} mark */
-  function showChartDetails(mark) {
-    if (!statisticsData || !statisticsDialog.open) return;
-    if (mark.hasAttribute("data-chart-bin")) {
-      hideChartDetails();
-      return;
-    }
-    if (chartHideTimer !== null) window.clearTimeout(chartHideTimer);
-    chartHideTimer = null;
-    if (chartMark === mark) return;
-    hideChartDetails();
-    chartMark = mark;
-    app.render.chartDetails(statisticsData, mark);
-    mark.setAttribute("aria-expanded", "true");
-    mark.setAttribute("aria-describedby", "chartDetails");
-    chartDetails.classList.remove("is-positioned");
-    chartDetails.hidden = false;
-    scheduleStatisticsLayout();
-  }
-
-  function scheduleChartHide() {
-    if (chartHideTimer !== null) window.clearTimeout(chartHideTimer);
-    chartHideTimer = window.setTimeout(() => {
-      chartHideTimer = null;
-      if (chartDetails.matches(":hover") || chartDetails.contains(document.activeElement)) return;
-      const focused = document.activeElement?.closest(".chart-mark");
-      if (focused) showChartDetails(focused);
-      else hideChartDetails();
-    }, 120);
-  }
-
-  function openStatistics() {
-    if (!project || document.body.classList.contains("start-view") || document.body.classList.contains("archive-view-active") || document.querySelector("dialog[open]")) return;
-    closeHelp();
-    closeViewMenu();
-    closeSaveMenu();
-    closeWorkspaceZoom();
-    hoveredElement = null;
-    if (!statisticsData) {
-      statisticsData = app.status.charts(app.domain.workspaceFeatures(project, true, activeTab), (/** @type {MDTask} */ task) => app.render.taskContent(task).todos);
-      app.render.statistics(project, statisticsData);
-      statisticsPlots = Array.from(document.querySelectorAll("#statisticsContent .statistics-plot"), element => ({ element, kind: /** @type {"scatter" | "histogram"} */ (element.dataset.chart), width: 0, height: 0 }));
-    }
-    statisticsDialog.showModal();
-    statisticsDialog.focus({ preventScroll: true });
-    for (const plot of statisticsPlots) statisticsObserver.observe(plot.element);
-    scheduleStatisticsLayout();
-  }
-
-  function invalidateStatistics() {
-    if (statisticsDialog.open) statisticsDialog.close();
-    hideChartDetails();
-    statisticsObserver.disconnect();
-    if (statisticsFrame !== null) cancelAnimationFrame(statisticsFrame);
-    statisticsFrame = null;
-    statisticsData = null;
-    statisticsPlots = [];
-    document.getElementById("statisticsContent").replaceChildren();
-    chartDetails.replaceChildren();
-  }
-
-  statisticsDialog.addEventListener("close", () => {
-    hideChartDetails();
-    statisticsObserver.disconnect();
-    if (statisticsFrame !== null) cancelAnimationFrame(statisticsFrame);
-    statisticsFrame = null;
-    if (!document.body.classList.contains("start-view")) document.querySelector("#projectStats .stats-menu-button")?.focus({ preventScroll: true });
-  });
-  document.getElementById("closeStatistics").addEventListener("click", () => statisticsDialog.close());
-  modal.closeOnBackdrop({ dialog: statisticsDialog, close: () => statisticsDialog.close(), dismiss: "click" });
-  statisticsDialog.addEventListener("pointerover", event => {
-    const mark = eventElement(event).closest(".chart-mark");
-    if (mark) showChartDetails(mark);
-    else if (chartDetails.contains(event.target instanceof Node ? event.target : null) && chartHideTimer !== null) {
-      window.clearTimeout(chartHideTimer);
-      chartHideTimer = null;
+  const statistics = app.statistics.create({
+    prepare() {
+      if (!project || document.body.classList.contains("start-view") || app.render.viewControls().view === "archive" || document.querySelector("dialog[open]")) return null;
+      closeHelp();
+      closeViewMenu();
+      closeSaveMenu();
+      closeWorkspaceZoom();
+      hoveredElement = null;
+      return { project, features: app.domain.workspaceFeatures(project, true, activeTab) };
     }
   });
-  statisticsDialog.addEventListener("pointerout", event => {
-    if (eventElement(event).closest(".chart-mark,.chart-details")) scheduleChartHide();
-  });
-  statisticsDialog.addEventListener("focusin", event => {
-    const mark = eventElement(event).closest(".chart-mark");
-    if (mark) showChartDetails(mark);
-    else if (!chartDetails.contains(event.target instanceof Node ? event.target : null)) hideChartDetails();
-  });
-  statisticsDialog.addEventListener("keydown", event => {
-    if (event.key === "Tab") {
-      const first = document.getElementById("closeStatistics");
-      const last = !chartDetails.hidden ? chartDetails : statisticsDialog.querySelector(`[data-chart-bin="${(statisticsData?.bins.length || 0) - 1}"]`) || first;
-      if ((event.shiftKey && (document.activeElement === first || document.activeElement === statisticsDialog)) || (!event.shiftKey && document.activeElement === last)) {
-        event.preventDefault();
-        (/** @type {HTMLElement | SVGElement} */ (event.shiftKey ? last : first)).focus({ preventScroll: true });
-        return;
-      }
-    }
-    const mark = eventElement(event).closest(".chart-mark");
-    if (mark && (event.key === "Enter" || event.key === " ")) {
-      event.preventDefault();
-      showChartDetails(mark);
-    }
-  });
-  statisticsDialog.addEventListener("scroll", event => {
-    if (chartDetails.contains(event.target instanceof Node ? event.target : null)) return;
-    const focused = document.activeElement?.closest(".chart-mark");
-    if (focused) { showChartDetails(focused); scheduleStatisticsLayout(); }
-    else hideChartDetails();
-  }, true);
 
   /** @param {MDViewState} viewState @returns {MDViewState} */
   function copyViewState(viewState) {
     return {
       ...viewState,
-      tasks: viewState.tasks.slice(),
-      featureNotes: viewState.featureNotes.slice(),
-      featureScrolls: viewState.featureScrolls.map(scroll => ({ ...scroll })),
-      archivedTasks: (viewState.archivedTasks || []).slice(),
-      archivedNotes: (viewState.archivedNotes || []).slice(),
-      archivedScrolls: (viewState.archivedScrolls || []).map(scroll => ({ ...scroll }))
+      expandedTasks: new Set(viewState.expandedTasks),
+      openNotes: new Map([...viewState.openNotes].map(([feature, types]) => [feature, new Set(types)])),
+      featureScrolls: new Map(viewState.featureScrolls)
     };
+  }
+
+  /**
+   * The view state of a project carried over to a reread of the same file: objects are matched by position.
+   * @param {MDViewState} viewState @param {MDProject} from @param {MDProject} to @returns {MDViewState}
+   */
+  function transferViewState(viewState, from, to) {
+    /** @param {MDFeature} feature */
+    const featureIn = feature => to.features[from.features.indexOf(feature)] || null;
+    /** @type {Set<MDTask>} */
+    const expandedTasks = new Set();
+    from.features.forEach((feature, featureIndex) => feature.tasks.forEach((task, taskIndex) => {
+      const target = to.features[featureIndex]?.tasks[taskIndex];
+      if (target && viewState.expandedTasks.has(task)) expandedTasks.add(target);
+    }));
+    /** @type {Map<MDFeature, Set<string>>} */
+    const openNotes = new Map();
+    viewState.openNotes.forEach((types, feature) => { const target = featureIn(feature); if (target) openNotes.set(target, new Set(types)); });
+    /** @type {Map<MDFeature, MDScroll>} */
+    const featureScrolls = new Map();
+    viewState.featureScrolls.forEach((scroll, feature) => { const target = featureIn(feature); if (target) featureScrolls.set(target, scroll); });
+    return { ...viewState, expandedTasks, openNotes, featureScrolls, archiveOpenFeature: viewState.archiveOpenFeature && featureIn(viewState.archiveOpenFeature) };
   }
 
   const viewSelectors = app.render.viewSelectors;
 
-  function archivedShown() {
-    return document.getElementById("toggleArchived").getAttribute("aria-pressed") === "true";
-  }
+  /** Clock and feature metadata are shown for the session; the buttons show this state and are not read back. */
+  const shown = { clock: true, metadata: true };
 
   /** @param {Element} element */
   function isArchivedCard(element) {
     return Boolean(element.closest(".release.archived"));
-  }
-
-  /**
-   * Rendered card and note counts of the features before `feature` in a rendered order, which is
-   * where the view state of that feature starts.
-   * @param {MDFeature[]} features @param {MDFeature} feature
-   */
-  function viewOffsets(features, feature) {
-    let tasks = 0;
-    let notes = 0;
-    const position = features.indexOf(feature);
-    for (const item of features.slice(0, Math.max(0, position))) {
-      tasks += item.tasks.filter(task => !task.ignored).length;
-      notes += item.notes.length;
-    }
-    return { tasks, notes, position };
-  }
-
-  /** @param {Element | null} featureElement */
-  function featureViewEntries(featureElement) {
-    return {
-      tasks: featureElement ? [...featureElement.querySelectorAll(".card")].map(task => task.getAttribute("aria-expanded") === "true") : [],
-      notes: featureElement ? [...featureElement.querySelectorAll(".feature-note")].map(note => note.getAttribute("aria-expanded") === "true") : []
-    };
-  }
-
-  /**
-   * Removes the view state of a rendered feature from the index space it is rendered in.
-   * @param {MDViewState} viewState @param {HTMLElement} featureElement
-   */
-  function removeFeatureViewState(viewState, featureElement) {
-    const archived = featureElement.classList.contains("archived");
-    const tasks = /** @type {boolean[]} */ (archived ? viewState.archivedTasks : viewState.tasks);
-    const notes = /** @type {boolean[]} */ (archived ? viewState.archivedNotes : viewState.featureNotes);
-    const scrolls = /** @type {Array<{left: number, top: number}>} */ (archived ? viewState.archivedScrolls : viewState.featureScrolls);
-    const firstTask = [...document.querySelectorAll(archived ? viewSelectors.archivedTasks : viewSelectors.tasks)].indexOf(/** @type {Element} */ (featureElement.querySelector(".card")));
-    if (firstTask >= 0) tasks.splice(firstTask, featureElement.querySelectorAll(".card").length);
-    const firstNote = [...document.querySelectorAll(archived ? viewSelectors.archivedNotes : viewSelectors.notes)].indexOf(/** @type {Element} */ (featureElement.querySelector(".feature-note")));
-    if (firstNote >= 0) notes.splice(firstNote, featureElement.querySelectorAll(".feature-note").length);
-    const renderedFeatureIndex = [...document.querySelectorAll(archived ? viewSelectors.archivedReleases : viewSelectors.releases)].indexOf(featureElement);
-    if (renderedFeatureIndex >= 0) scrolls.splice(renderedFeatureIndex, 1);
-  }
-
-  /**
-   * Inserts the view state of a feature at its rendered position after an archive or unarchive.
-   * @param {MDViewState} viewState @param {MDProject} activeProject @param {MDFeature} feature @param {{tasks: boolean[], notes: boolean[]}} entries
-   */
-  function insertFeatureViewState(viewState, activeProject, feature, entries) {
-    const archived = Boolean(feature.isArchived);
-    if (archived && !archivedShown()) return;
-    /** @type {MDFeature[]} */
-    const rendered = app.domain.workspaceFeatures(activeProject, archived);
-    const features = archived ? rendered.filter(item => item.isArchived) : rendered;
-    const offsets = viewOffsets(features, feature);
-    if (offsets.position < 0) return;
-    const taskCount = feature.tasks.filter(task => !task.ignored).length;
-    const tasks = entries.tasks.length === taskCount ? entries.tasks : Array.from({ length: taskCount }, () => false);
-    const notes = entries.notes.length === feature.notes.length ? entries.notes : feature.notes.map(() => false);
-    /** @type {boolean[]} */ (archived ? viewState.archivedTasks : viewState.tasks).splice(offsets.tasks, 0, ...tasks);
-    /** @type {boolean[]} */ (archived ? viewState.archivedNotes : viewState.featureNotes).splice(offsets.notes, 0, ...notes);
-    /** @type {Array<{left: number, top: number}>} */ (archived ? viewState.archivedScrolls : viewState.featureScrolls).splice(offsets.position, 0, { left: 0, top: 0 });
   }
 
   /** @param {string} label @param {() => boolean | void} redo @param {() => void} undo @param {MDViewState} beforeViewState @param {MDViewState} afterViewState @param {{render?: boolean}} [options] @param {number} [size] */
@@ -360,19 +161,19 @@ window.MDManager = window.MDManager || {};
 
   /**
    * The backlog placeholder has no feature yet: its first task change creates the backlog, and undo removes it again.
-   * @param {MDProject} target @param {Element} featureElement @param {(featureIndex: number) => boolean} redo @param {(featureIndex: number) => void} undo
+   * @param {MDProject} target @param {Element} featureElement @param {(feature: MDFeature) => boolean} redo @param {(feature: MDFeature) => void} undo
    */
   function featureTaskChange(target, featureElement, redo, undo) {
     const placeholder = !featureElement.hasAttribute("data-feature");
-    let featureIndex = Number(featureElement.getAttribute("data-feature"));
+    let feature = target.features[Number(featureElement.getAttribute("data-feature"))];
     return {
       redo() {
-        if (placeholder) featureIndex = app.domain.createBacklog(target);
-        return redo(featureIndex);
+        if (placeholder) feature = app.domain.createBacklog(target);
+        return redo(feature);
       },
       undo() {
-        undo(featureIndex);
-        if (placeholder) app.domain.deleteFeature(target, featureIndex);
+        undo(feature);
+        if (placeholder) app.domain.deleteFeature(target, feature);
       }
     };
   }
@@ -407,7 +208,7 @@ window.MDManager = window.MDManager || {};
 
   function startClock() {
     if (clockInterval !== null) window.clearInterval(clockInterval);
-    document.getElementById("appClock").hidden = document.getElementById("toggleClock").getAttribute("aria-pressed") !== "true";
+    document.getElementById("appClock").hidden = !shown.clock;
     updateClock();
     clockInterval = window.setInterval(updateClock, 1000);
   }
@@ -448,8 +249,8 @@ window.MDManager = window.MDManager || {};
   async function resolveExternalFile(selection) {
     if (resolvingExternal) return;
     resolvingExternal = true;
-    const reloadButton = document.getElementById("reloadExternal");
-    const overwriteButton = document.getElementById("overwriteExternal");
+    const reloadButton = /** @type {HTMLButtonElement} */ (document.getElementById("reloadExternal"));
+    const overwriteButton = /** @type {HTMLButtonElement} */ (document.getElementById("overwriteExternal"));
     reloadButton.disabled = true;
     overwriteButton.disabled = true;
     reloadButton.setAttribute("aria-pressed", String(selection === "reload"));
@@ -482,276 +283,12 @@ window.MDManager = window.MDManager || {};
     ], { duration: 120, easing: "cubic-bezier(.4,0,1,1)", fill: "forwards" });
   }
 
-  /** @param {ClipboardEntry} entry @returns {HTMLElement | null} */
-  function clipboardSourceElement(entry) {
-    if (!project) return null;
-    if (entry.kind === "feature") {
-      const featureIndex = project.features.indexOf(entry.source);
-      return featureIndex >= 0 ? /** @type {HTMLElement | null} */ (document.querySelector(`#content > .release[data-feature="${featureIndex}"]`)) : null;
-    }
-    const source = entry.source;
-    const featureIndex = project.features.findIndex(feature => feature.tasks.includes(source));
-    const taskIndex = featureIndex >= 0 ? project.features[featureIndex].tasks.indexOf(source) : -1;
-    return taskIndex >= 0 ? /** @type {HTMLElement | null} */ (document.querySelector(`.release[data-feature="${featureIndex}"] .card[data-task="${taskIndex}"]`)) : null;
-  }
-
-  function positionClipboardIndicators() {
-    clipboardPositionFrame = null;
-    clipboard.forEach((entry, index) => {
-      const sourceElement = clipboardSourceElement(entry);
-      const indicator = clipboardIndicators[index];
-      if (!indicator) return;
-      if (!sourceElement) {
-        indicator.hidden = true;
-        return;
-      }
-      const rect = sourceElement.getBoundingClientRect();
-      const clippingElement = entry.kind === "task" ? sourceElement.closest(".release-content,.backlog-content") : document.getElementById("content");
-      const clippingRect = clippingElement?.getBoundingClientRect();
-      const visible = rect.right > 0 && rect.top < window.innerHeight && (!clippingRect || (rect.right >= clippingRect.left && rect.right <= clippingRect.right && rect.top >= clippingRect.top && rect.top <= clippingRect.bottom));
-      indicator.hidden = !visible;
-      indicator.style.left = `${rect.right}px`;
-      indicator.style.top = `${rect.top}px`;
-    });
-  }
-
-  function scheduleClipboardPosition() {
-    if (clipboardPositionFrame !== null) return;
-    clipboardPositionFrame = window.requestAnimationFrame(positionClipboardIndicators);
-  }
-
-  function startClipboardTracking() {
-    if (clipboardTracking) return;
-    clipboardTracking = true;
-    window.addEventListener("resize", scheduleClipboardPosition);
-    document.addEventListener("scroll", scheduleClipboardPosition, true);
-    clipboardMutationObserver.observe(/** @type {HTMLElement} */ (document.querySelector(".workspace")), {
-      subtree: true,
-      childList: true,
-      attributes: true,
-      attributeFilter: ["hidden", "aria-expanded"]
-    });
-  }
-
-  function stopClipboardTracking() {
-    if (!clipboardTracking) return;
-    clipboardTracking = false;
-    window.removeEventListener("resize", scheduleClipboardPosition);
-    document.removeEventListener("scroll", scheduleClipboardPosition, true);
-    clipboardMutationObserver.disconnect();
-    clipboardResizeObserver.disconnect();
-    if (clipboardPositionFrame !== null) window.cancelAnimationFrame(clipboardPositionFrame);
-    clipboardPositionFrame = null;
-  }
-
-  function placeClipboardIndicators() {
-    document.querySelectorAll(".clipboard-source").forEach(element => element.classList.remove("clipboard-source"));
-    clipboardIndicators.forEach(indicator => indicator.remove());
-    clipboardResizeObserver.disconnect();
-    const indicatorTemplate = /** @type {HTMLElement} */ (clipboardIndicatorTemplate.content.firstElementChild);
-    clipboardIndicators = clipboard.map(entry => {
-      const indicator = /** @type {HTMLElement} */ (indicatorTemplate.cloneNode(true));
-      indicator.hidden = true;
-      const sourceElement = clipboardSourceElement(entry);
-      sourceElement?.classList.add("clipboard-source");
-      if (sourceElement) {
-        clipboardResizeObserver.observe(sourceElement);
-        const layoutContainer = sourceElement.closest(".board,.release-content,.backlog-content");
-        if (layoutContainer) clipboardResizeObserver.observe(layoutContainer);
-      }
-      document.body.append(indicator);
-      return indicator;
-    });
-    positionClipboardIndicators();
-  }
-
-  /** @param {ClipboardEntry[]} value */
-  function setClipboard(value) {
-    clipboard = value;
-    if (clipboard.length) startClipboardTracking();
-    else stopClipboardTracking();
-    placeClipboardIndicators();
-    markClipboardTabs();
-  }
-
-  /** Marks the title and the switcher entries when copied content comes from another tab. */
-  function markClipboardTabs() {
-    const activeProject = project;
-    const tabs = new Set(activeProject ? clipboard.map(entry => entry.kind === "feature" ? entry.source.tab : activeProject.features.find(feature => feature.tasks.includes(entry.source))?.tab).filter(tab => tab && tab !== activeTab) : []);
-    // The markers are SVG elements, which only know hidden as an attribute.
-    document.querySelector("#tabSwitcherButton .tab-clipboard-marker")?.toggleAttribute("hidden", !tabs.size);
-    tabSwitcher.querySelectorAll(".tab-entry").forEach(entry => {
-      entry.querySelector(".tab-clipboard-marker")?.toggleAttribute("hidden", !tabs.has(activeProject?.tabs[Number(/** @type {HTMLElement} */ (entry).dataset.tab)]));
-    });
-  }
-
-  /** @param {HTMLElement} element */
-  function copyFeedback(element) {
-    element.classList.remove("copy-feedback");
-    void element.offsetWidth;
-    element.classList.add("copy-feedback");
-    window.setTimeout(() => element.classList.remove("copy-feedback"), 300);
-  }
-
   /** @param {Element} target @returns {HTMLElement | null} */
   function hoveredCopyTarget(target) {
     const taskHeader = target.closest(".card-header");
     if (taskHeader) return requiredClosest(taskHeader, ".card");
     const featureHeader = target.closest("#content > .release > .release-header");
     return featureHeader ? requiredClosest(featureHeader, ".release") : null;
-  }
-
-  /** @param {boolean} [additive] */
-  function copyHovered(additive = false) {
-    if (!project || !hoveredElement?.isConnected) return false;
-    const taskElement = hoveredElement.matches(".card") ? hoveredElement : null;
-    if (taskElement) {
-      const featureElement = requiredClosest(taskElement, ".release");
-      const task = project.features[Number(featureElement.dataset.feature)]?.tasks[Number(taskElement.dataset.task)];
-      if (!task) return false;
-      if (additive && clipboard[0]?.kind === "task") {
-        const existing = clipboard.findIndex(entry => entry.source === task);
-        if (existing >= 0) {
-          setClipboard(clipboard.filter((_, index) => index !== existing));
-          app.notifications.show("info", "Task removed", [{ value: task.title }, " removed from clipboard."]);
-          return true;
-        }
-        setClipboard([...clipboard, { kind: "task", value: app.domain.copyTask(task), source: task, expanded: taskElement.getAttribute("aria-expanded") === "true" }]);
-      } else setClipboard([{ kind: "task", value: app.domain.copyTask(task), source: task, expanded: taskElement.getAttribute("aria-expanded") === "true" }]);
-      copyFeedback(taskElement);
-      app.notifications.show("info", "Task copied", [{ value: task.title }, " copied to clipboard."]);
-      return true;
-    }
-    if (!hoveredElement.matches("#content > .release")) return false;
-    const feature = project.features[Number(hoveredElement.dataset.feature)];
-    if (!feature || feature.isBacklog) return false;
-    const taskExpanded = [...hoveredElement.querySelectorAll(".card")].map(task => task.getAttribute("aria-expanded") === "true");
-    const noteExpanded = [...hoveredElement.querySelectorAll(".feature-note")].map(note => note.getAttribute("aria-expanded") === "true");
-    if (additive && clipboard[0]?.kind === "feature") {
-      const existing = clipboard.findIndex(entry => entry.source === feature);
-      if (existing >= 0) {
-        setClipboard(clipboard.filter((_, index) => index !== existing));
-        app.notifications.show("info", "Feature removed", [{ value: feature.title }, " removed from clipboard."]);
-        return true;
-      }
-      setClipboard([...clipboard, { kind: "feature", value: app.domain.copyFeature(feature), source: feature, taskExpanded, noteExpanded }]);
-    } else setClipboard([{ kind: "feature", value: app.domain.copyFeature(feature), source: feature, taskExpanded, noteExpanded }]);
-    copyFeedback(hoveredElement);
-    app.notifications.show("info", "Feature copied", [{ value: feature.title }, " copied to clipboard."]);
-    return true;
-  }
-
-  /**
-   * File index for a pasted feature: directly before its visible right neighbor, otherwise directly after
-   * its visible left neighbor, so hidden features in between keep their order. Shown archived cards count
-   * as neighbors. Without visible features it goes to the end, before the backlog.
-   * @param {{x: number, y: number}} position
-   */
-  function featureInsertionIndex(position) {
-    const features = /** @type {HTMLElement[]} */ ([...document.querySelectorAll("#content > .release")]);
-    if (!features.length) return project ? app.domain.tabRange(project, activeTab).end : 0;
-    const pointed = document.elementFromPoint(position.x, position.y)?.closest(".release");
-    const direct = pointed?.parentElement?.id === "content" ? pointed : null;
-    const target = direct || features.reduce((nearest, feature) => {
-      const rect = feature.getBoundingClientRect();
-      const dx = Math.max(rect.left - position.x, 0, position.x - rect.right);
-      const dy = Math.max(rect.top - position.y, 0, position.y - rect.bottom);
-      const distance = dx * dx + dy * dy;
-      return distance < nearest.distance ? { feature, distance } : nearest;
-    }, { feature: features[0], distance: Number.POSITIVE_INFINITY }).feature;
-    const rect = target.getBoundingClientRect();
-    if (position.x < rect.left + rect.width / 2) return Number(target.dataset.feature);
-    const next = features[features.indexOf(/** @type {HTMLElement} */ (target)) + 1];
-    return next ? Number(next.dataset.feature) : Number(target.dataset.feature) + 1;
-  }
-
-  /** @param {HTMLElement} featureElement @param {HTMLElement | null} beforeCard */
-  function taskViewIndex(featureElement, beforeCard) {
-    const allCards = [...document.querySelectorAll(viewSelectors.tasks)];
-    if (beforeCard) return allCards.indexOf(beforeCard);
-    const featureCards = [...featureElement.querySelectorAll(".card")];
-    if (featureCards.length) return allCards.indexOf(featureCards[featureCards.length - 1]) + 1;
-    const releases = [...document.querySelectorAll(`${viewSelectors.releases}, #backlog.release`)];
-    const featurePosition = releases.indexOf(featureElement);
-    const nextCard = releases.slice(featurePosition + 1).map(release => release.querySelector(".card")).find(Boolean);
-    return nextCard ? allCards.indexOf(nextCard) : allCards.length;
-  }
-
-  /** @param {{x: number, y: number}} position */
-  function pasteAt(position) {
-    if (!project || !clipboard.length || !canAddFeatures()) return false;
-    const beforeViewState = captureViewState();
-    const viewState = copyViewState(beforeViewState);
-    if (clipboard[0].kind === "feature") {
-      const entries = /** @type {Array<Extract<ClipboardEntry, {kind: "feature"}>>} */ (clipboard);
-      const index = featureInsertionIndex(position);
-      const taskIndex = document.querySelectorAll(`${viewSelectors.releases} .card`).length;
-      const targetFeature = [...document.querySelectorAll(viewSelectors.releases)].find(feature => Number(feature.dataset.feature) >= index);
-      const firstTargetTask = targetFeature?.querySelector(".card");
-      const viewIndex = firstTargetTask ? [...document.querySelectorAll(viewSelectors.tasks)].indexOf(firstTargetTask) : taskIndex;
-      viewState.tasks.splice(viewIndex, 0, ...entries.flatMap(entry => entry.taskExpanded));
-      const regularFeatures = [...document.querySelectorAll(viewSelectors.releases)];
-      const targetPosition = targetFeature ? regularFeatures.indexOf(targetFeature) : regularFeatures.length;
-      const firstTargetNote = regularFeatures.slice(targetPosition).map(feature => feature.querySelector(".feature-note")).find(Boolean);
-      const noteIndex = firstTargetNote ? [...document.querySelectorAll(viewSelectors.notes)].indexOf(firstTargetNote) : document.querySelectorAll(`${viewSelectors.releases} .feature-note`).length;
-      viewState.featureNotes.splice(noteIndex, 0, ...entries.flatMap(entry => entry.noteExpanded));
-      viewState.featureScrolls.splice(targetPosition, 0, ...entries.map(() => ({ left: 0, top: 0 })));
-      const tab = activeTab;
-      const redo = () => {
-        entries.forEach((entry, offset) => {
-          entry.value.tab = tab;
-          app.domain.insertFeature(project, index + offset, entry.value);
-        });
-        return true;
-      };
-      const undoAction = () => {
-        for (let offset = entries.length - 1; offset >= 0; offset -= 1) app.domain.deleteFeature(project, index + offset);
-      };
-      const size = entries.reduce((total, entry) => total + entry.value.title.length + entry.value.headerLines.join("\n").length + entry.value.tasks.reduce((sum, task) => sum + task.title.length + task.lines.join("\n").length, 0), 0);
-      if (!perform(entries.length === 1 ? "Feature pasted" : "Features pasted", redo, undoAction, beforeViewState, viewState, undefined, size)) return false;
-      setClipboard([]);
-      hoveredElement = null;
-      window.requestAnimationFrame(() => {
-        for (let offset = 0; offset < entries.length; offset += 1) {
-          const inserted = document.querySelector(`#content > .release[data-feature="${index + offset}"]`);
-          if (inserted) animate(/** @type {HTMLElement} */ (inserted), [{ opacity: 0, transform: "scale(.98)" }, { opacity: 1, transform: "scale(1)" }], { duration: 180, easing: "cubic-bezier(.2,.8,.2,1)" });
-        }
-      });
-      return true;
-    }
-
-    const entries = /** @type {Array<Extract<ClipboardEntry, {kind: "task"}>>} */ (clipboard);
-    const pointed = document.elementFromPoint(position.x, position.y);
-    const featureElement = pointed?.closest(".release");
-    if (!featureElement || featureElement.classList.contains("archived")) return false;
-    const featureIndex = Number(featureElement.dataset.feature);
-    const board = featureElement.querySelector(".board");
-    if (!board || featureElement.hasAttribute("data-feature") && !project.features[featureIndex]) return false;
-    const cards = [...board.querySelectorAll(":scope > .card")];
-    const beforeCard = /** @type {HTMLElement | null} */ (cards.find(card => {
-      const rect = card.getBoundingClientRect();
-      return position.y < rect.top + rect.height / 2;
-    }) || null);
-    const taskIndex = beforeCard ? Number(beforeCard.dataset.task) : project.features[featureIndex]?.tasks.length || 0;
-    viewState.tasks.splice(taskViewIndex(/** @type {HTMLElement} */ (featureElement), beforeCard), 0, ...entries.map(entry => entry.expanded));
-    const activeProject = project;
-    const change = featureTaskChange(activeProject, featureElement, targetFeature => {
-      entries.forEach((entry, offset) => app.domain.insertTask(activeProject, targetFeature, taskIndex + offset, entry.value));
-      return true;
-    }, targetFeature => {
-      for (let offset = entries.length - 1; offset >= 0; offset -= 1) app.domain.deleteTask(activeProject, targetFeature, taskIndex + offset);
-    });
-    const size = entries.reduce((total, entry) => total + entry.value.title.length + entry.value.lines.join("\n").length, 0);
-    if (!perform(entries.length === 1 ? "Task pasted" : "Tasks pasted", change.redo, change.undo, beforeViewState, viewState, undefined, size)) return false;
-    setClipboard([]);
-    hoveredElement = null;
-    window.requestAnimationFrame(() => {
-      for (let offset = 0; offset < entries.length; offset += 1) {
-        const inserted = document.querySelector(`.release[data-feature="${featureIndex}"] .card[data-task="${taskIndex + offset}"]`);
-        if (inserted) animate(/** @type {HTMLElement} */ (inserted), [{ opacity: 0, transform: "translateY(5px) scale(.98)" }, { opacity: 1, transform: "none" }], { duration: 180, easing: "cubic-bezier(.2,.8,.2,1)" });
-      }
-    });
-    return true;
   }
 
   /** @param {number} featureIndex @param {number} taskIndex @param {number} lineIndex */
@@ -869,36 +406,12 @@ window.MDManager = window.MDManager || {};
   /** @param {"workspace" | "archive"} view */
   function setView(view) {
     if (!project) return;
-    hideArchiveCrosshair();
-    hideArchiveObjectLabel();
+    archivePointer.hide();
     const archiveActive = view === "archive";
-    const content = document.getElementById("content");
-    const archive = document.getElementById("archive");
-    document.body.classList.toggle("archive-view-active", archiveActive);
-    content.hidden = archiveActive;
-    archive.hidden = !archiveActive;
-    segmented.select({ buttons: [byId("showWorkspaceView"), byId("showArchiveView")], selected: archiveActive ? 1 : 0 });
+    app.render.showViewControls({ view });
     document.getElementById("addFeature").hidden = archiveActive;
-    document.getElementById("workspaceZoom").hidden = archiveActive;
-    const backlogButton = document.getElementById("toggleBacklog");
-    const metadataButton = document.getElementById("toggleMetadata");
-    const statsButton = document.getElementById("toggleStats");
-    backlogButton.hidden = archiveActive;
-    metadataButton.hidden = archiveActive;
-    statsButton.hidden = archiveActive;
-    document.getElementById("toggleArchived").hidden = archiveActive;
-    document.getElementById("toggleDone").hidden = !archiveActive;
-    if (archiveActive) {
-      closeWorkspaceZoom();
-      const backlog = document.getElementById("backlog");
-      backlog.hidden = true;
-      document.body.classList.add("hide-stats");
-    } else {
-      closeArchiveFeaturePopover();
-      const backlog = document.getElementById("backlog");
-      backlog.hidden = backlogButton.disabled || backlogButton.getAttribute("aria-pressed") !== "true";
-      document.body.classList.toggle("hide-stats", statsButton.getAttribute("aria-pressed") !== "true");
-    }
+    if (archiveActive) closeWorkspaceZoom();
+    else closeArchiveFeaturePopover();
     closeViewMenu();
     connectSortable();
     app.layout.layout();
@@ -906,7 +419,7 @@ window.MDManager = window.MDManager || {};
 
   function positionArchivePopover() {
     archivePopoverFrame = null;
-    positionArchiveObjectLabel();
+    archivePointer.positionLabel();
     const archiveContent = /** @type {HTMLElement | null} */ (document.querySelector("#archive > .archive-content"));
     if (archiveContent?.querySelector(".archive-date-timeline")) {
       const maximum = Math.max(0, archiveContent.scrollWidth - archiveContent.offsetWidth);
@@ -945,138 +458,6 @@ window.MDManager = window.MDManager || {};
     archivePopoverFrame = requestAnimationFrame(positionArchivePopover);
   }
 
-  function hideArchiveObjectLabel() {
-    if (archiveObjectLabel) {
-      const label = archiveObjectLabel.label;
-      label.classList.remove("is-positioned");
-      label.style.removeProperty("--archive-object-left");
-      label.style.removeProperty("--archive-object-top");
-      label.style.removeProperty("--archive-object-width");
-      label.style.removeProperty("--archive-object-height");
-    }
-    archiveObjectLabel = null;
-  }
-
-  function positionArchiveObjectLabel() {
-    const current = archiveObjectLabel;
-    if (!current) return;
-    if (!current.anchor.isConnected || !current.anchor.matches(":hover")) { hideArchiveObjectLabel(); return; }
-    const anchor = current.anchor.getBoundingClientRect();
-    const plot = current.anchor.closest(".archive-swimlane-plot").getBoundingClientRect();
-    const frozen = current.anchor.closest(".archive-swimlane-row").querySelector(".archive-swimlane-label").getBoundingClientRect();
-    const axisBottom = document.querySelector("#archive .archive-date-axis").getBoundingClientRect().bottom;
-    const grouped = current.anchor.classList.contains("archive-collision-group");
-    const left = Math.max(plot.left, frozen.right + 4);
-    const right = Math.min(plot.right + 8, window.innerWidth - 12);
-    if (right <= left || anchor.bottom <= axisBottom || anchor.top >= window.innerHeight - 12) { hideArchiveObjectLabel(); return; }
-    const available = right - left;
-    const label = current.label.getBoundingClientRect();
-    const width = Math.min(label.width, available);
-    const center = Math.max(left + width / 2, Math.min(right - width / 2, anchor.left + anchor.width / 2));
-    const height = Math.min(label.height, window.innerHeight - axisBottom - 24);
-    let top = anchor.top - height - 8;
-    if (frozen.top <= axisBottom + .01 || top < axisBottom + 6) top = anchor.bottom + 8;
-    if (grouped) top = Math.max(axisBottom + 6, Math.min(top, window.innerHeight - height - 12));
-    current.label.style.setProperty("--archive-object-left", `${grouped ? center : center - anchor.left}px`);
-    current.label.style.setProperty("--archive-object-top", `${grouped ? top : top - anchor.top}px`);
-    current.label.style.setProperty("--archive-object-width", `${available}px`);
-    current.label.style.setProperty("--archive-object-height", `${Math.max(0, window.innerHeight - top - 12)}px`);
-    current.label.classList.add("is-positioned");
-  }
-
-  /** @param {PointerEvent} event */
-  function moveArchiveObjectLabel(event) {
-    const anchor = /** @type {HTMLElement | null} */ (eventElement(event).closest(".archive-active-segment,.archive-pause-segment,.archive-date-point"));
-    if (archiveObjectLabel?.anchor === anchor) return;
-    hideArchiveObjectLabel();
-    if (anchor?.matches(".archive-date-point:not(.archive-collision-group)")) return;
-    const label = /** @type {HTMLElement | null} */ (anchor?.querySelector(".archive-object-label"));
-    if (!anchor || !label) return;
-    archiveObjectLabel = { anchor, label };
-    scheduleArchivePopoverPosition();
-  }
-
-  function hideArchiveCrosshair() {
-    if (archiveCrosshairFrame !== null) cancelAnimationFrame(archiveCrosshairFrame);
-    archiveCrosshairFrame = null;
-    archiveCrosshairState?.timeline.classList.remove("archive-crosshair-active");
-    archiveCrosshairState = null;
-  }
-
-  function updateArchiveCrosshair() {
-    archiveCrosshairFrame = null;
-    const state = archiveCrosshairState;
-    if (!state?.timeline.isConnected || !state.plotWidth || !state.spanDays) {
-      hideArchiveCrosshair();
-      return;
-    }
-    const position = Math.max(0, Math.min(state.plotWidth, state.clientX - state.plotLeft));
-    const lastDay = state.plotStartDay + state.spanDays - 1;
-    const day = Math.max(state.plotStartDay, Math.min(lastDay, Math.round(state.plotStartDay + position / state.plotWidth * state.spanDays)));
-    if (state.day === day) return;
-    state.day = day;
-    const gridLine = app.layout.archiveGridLine(state.timeline, day);
-    const lineX = gridLine?.x ?? (day - state.plotStartDay) / state.spanDays * state.plotWidth;
-    const lineWidth = gridLine?.width ?? state.minorWidth;
-    const badgeInset = state.readoutWidth / 2 + 4;
-    const badgeX = Math.max(badgeInset, Math.min(lineX, state.plotWidth - badgeInset));
-    state.line.setAttribute("d", `M${lineX} 0V100`);
-    const strokeWidth = `${lineWidth}px`;
-    if (state.line.style.strokeWidth !== strokeWidth) state.line.style.strokeWidth = strokeWidth;
-    state.readout.style.transform = `translate3d(${badgeX}px,0,0) translateX(-50%)`;
-    state.readoutText.data = app.archive.dayLabel(day);
-    if (!state.timeline.classList.contains("archive-crosshair-active")) state.timeline.classList.add("archive-crosshair-active");
-  }
-
-  /** @param {PointerEvent} event */
-  function moveArchiveCrosshair(event) {
-    if (event.pointerType !== "mouse") {
-      hideArchiveCrosshair();
-      return;
-    }
-    const plot = /** @type {HTMLElement | null} */ (eventElement(event).closest(".archive-swimlane-plot"));
-    const rows = /** @type {HTMLElement | null} */ (plot?.closest(".archive-swimlane-rows"));
-    const timeline = /** @type {HTMLElement | null} */ (rows?.closest(".archive-date-timeline"));
-    const scroller = /** @type {HTMLElement | null} */ (timeline?.closest(".archive-content"));
-    if (!plot || !rows || !timeline || !scroller) {
-      hideArchiveCrosshair();
-      return;
-    }
-    if (archiveCrosshairState?.timeline !== timeline) {
-      const axis = /** @type {HTMLElement | null} */ (timeline.querySelector(".archive-date-axis"));
-      const line = /** @type {SVGPathElement | null} */ (rows.querySelector(".archive-crosshair-line"));
-      const readout = /** @type {HTMLElement | null} */ (axis?.querySelector(".archive-crosshair-readout"));
-      const plotStartDay = Number(axis?.dataset.archivePlotStart);
-      const spanDays = Number(axis?.dataset.archivePlotSpan);
-      const bounds = plot.getBoundingClientRect();
-      if (!line || !readout || !Number.isFinite(plotStartDay) || !(spanDays > 0) || !bounds.width) {
-        hideArchiveCrosshair();
-        return;
-      }
-      // Replacing the badge's child nodes invalidates relational styles throughout the archive.
-      // Keep one text node and update its data when the selected day changes.
-      const readoutText = readout.firstChild instanceof Text ? readout.firstChild : document.createTextNode("");
-      if (!readoutText.parentNode) readout.append(readoutText);
-      archiveCrosshairState = {
-        timeline,
-        scroller,
-        scrollLeft: scroller.scrollLeft,
-        plotLeft: bounds.left,
-        plotWidth: bounds.width,
-        plotStartDay,
-        spanDays,
-        readoutWidth: readout.offsetWidth,
-        minorWidth: parseFloat(getComputedStyle(timeline).getPropertyValue("--archive-grid-minor-width")),
-        day: null,
-        clientX: event.clientX,
-        line,
-        readout,
-        readoutText
-      };
-    } else archiveCrosshairState.clientX = event.clientX;
-    if (archiveCrosshairFrame === null) archiveCrosshairFrame = requestAnimationFrame(updateArchiveCrosshair);
-  }
-
   /** @param {boolean} [restoreFocus] */
   function closeArchiveFeaturePopover(restoreFocus = false) {
     const popover = /** @type {HTMLElement | null} */ (document.getElementById("archiveFeaturePopover"));
@@ -1111,13 +492,39 @@ window.MDManager = window.MDManager || {};
     if (focus) popover.focus({ preventScroll: true });
   }
 
+  /** Expanded cards, open notes, and feature scroll positions as rendered now, within `scope`. @param {ParentNode} [scope] */
+  function renderedViewState(scope = document) {
+    /** @type {Set<MDTask>} */
+    const expandedTasks = new Set();
+    /** @type {Map<MDFeature, Set<string>>} */
+    const openNotes = new Map();
+    /** @type {Map<MDFeature, MDScroll>} */
+    const featureScrolls = new Map();
+    const rendered = project;
+    if (!rendered) return { expandedTasks, openNotes, featureScrolls };
+    scope.querySelectorAll(viewSelectors.cards).forEach(card => {
+      const task = app.render.cardTask(rendered, card);
+      if (task && card.getAttribute("aria-expanded") === "true") expandedTasks.add(task);
+    });
+    scope.querySelectorAll(viewSelectors.notes).forEach(note => {
+      const feature = app.render.elementFeature(rendered, note);
+      if (!feature || note.getAttribute("aria-expanded") !== "true") return;
+      openNotes.set(feature, (openNotes.get(feature) || new Set()).add(note.getAttribute("data-note") || ""));
+    });
+    scope.querySelectorAll(`${viewSelectors.releases} > .release-content`).forEach(featureContent => {
+      const feature = app.render.elementFeature(rendered, featureContent);
+      if (feature) featureScrolls.set(feature, { left: featureContent.scrollLeft, top: featureContent.scrollTop });
+    });
+    return { expandedTasks, openNotes, featureScrolls };
+  }
+
   /** @returns {MDViewState} */
   function captureViewState() {
     const content = document.getElementById("content");
     const archive = document.getElementById("archive");
     const archiveContent = archive.querySelector(".archive-content");
     const archivePopover = /** @type {HTMLElement | null} */ (archive.querySelector(".archive-feature-popover:not([hidden])"));
-    const archiveOpenFeature = archivePopover ? Number(archivePopover.dataset.feature) : null;
+    const archiveOpenFeature = archivePopover && project ? project.features[Number(archivePopover.dataset.feature)] || null : null;
     const backlog = document.getElementById("backlog");
     const backlogContent = backlog.querySelector(".backlog-content");
     const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -1127,18 +534,11 @@ window.MDManager = window.MDManager || {};
     const controlClass = active?.matches(".checkbox") ? ".checkbox" : active?.matches(".edit-btn") ? ".edit-btn" : active?.matches(".delete-btn") ? ".delete-btn" : active?.matches(".add-task-btn") ? ".add-task-btn" : "";
     const focusSelector = feature ? `.release[data-feature="${feature.dataset.feature}"]${task ? ` .card[data-task="${task.dataset.task}"]` : ""}${todo ? ` .todo-item[data-line="${todo.dataset.line}"]` : ""}${controlClass}` : undefined;
     return {
-      tasks: [...document.querySelectorAll(viewSelectors.tasks)].map(task => task.getAttribute("aria-expanded") === "true"),
-      featureNotes: [...document.querySelectorAll(viewSelectors.notes)].map(note => note.getAttribute("aria-expanded") === "true"),
-      archivedTasks: [...document.querySelectorAll(viewSelectors.archivedTasks)].map(task => task.getAttribute("aria-expanded") === "true"),
-      archivedNotes: [...document.querySelectorAll(viewSelectors.archivedNotes)].map(note => note.getAttribute("aria-expanded") === "true"),
-      view: document.body.classList.contains("archive-view-active") ? "archive" : "workspace",
-      archiveOpenFeature: Number.isFinite(archiveOpenFeature) ? archiveOpenFeature : null,
-      backlogOpen: document.getElementById("toggleBacklog").getAttribute("aria-pressed") === "true",
-      statsOpen: document.getElementById("toggleStats").getAttribute("aria-pressed") === "true",
+      ...renderedViewState(),
+      ...app.render.viewControls(),
+      archiveOpenFeature,
       contentScrollLeft: content.scrollLeft,
       contentScrollTop: content.scrollTop,
-      featureScrolls: [...document.querySelectorAll(`${viewSelectors.releases} > .release-content`)].map(featureContent => ({ left: featureContent.scrollLeft, top: featureContent.scrollTop })),
-      archivedScrolls: [...document.querySelectorAll(`${viewSelectors.archivedReleases} > .release-content`)].map(featureContent => ({ left: featureContent.scrollLeft, top: featureContent.scrollTop })),
       archiveScrollLeft: archiveContent?.scrollLeft || 0,
       archiveScrollTop: archiveContent?.scrollTop || 0,
       backlogScrollLeft: backlogContent?.scrollLeft || 0,
@@ -1156,13 +556,11 @@ window.MDManager = window.MDManager || {};
     const backlogContent = backlog.querySelector(".backlog-content");
     content.scrollLeft = viewState.contentScrollLeft;
     content.scrollTop = viewState.contentScrollTop;
-    document.querySelectorAll(`${viewSelectors.releases} > .release-content`).forEach((featureContent, index) => {
-      featureContent.scrollLeft = viewState.featureScrolls[index]?.left || 0;
-      featureContent.scrollTop = viewState.featureScrolls[index]?.top || 0;
-    });
-    document.querySelectorAll(`${viewSelectors.archivedReleases} > .release-content`).forEach((featureContent, index) => {
-      featureContent.scrollLeft = viewState.archivedScrolls?.[index]?.left || 0;
-      featureContent.scrollTop = viewState.archivedScrolls?.[index]?.top || 0;
+    document.querySelectorAll(`${viewSelectors.releases} > .release-content`).forEach(featureContent => {
+      const feature = project ? app.render.elementFeature(project, featureContent) : null;
+      const scroll = feature ? viewState.featureScrolls.get(feature) : undefined;
+      featureContent.scrollLeft = scroll?.left || 0;
+      featureContent.scrollTop = scroll?.top || 0;
     });
     if (archiveContent) {
       archiveContent.scrollLeft = viewState.archiveScrollLeft || 0;
@@ -1179,12 +577,13 @@ window.MDManager = window.MDManager || {};
     if (!viewState) return;
     requestAnimationFrame(() => {
       restoreScrollState(viewState);
-      if (viewState.archiveOpenFeature === null) {
+      const openFeatureIndex = viewState.archiveOpenFeature && project ? project.features.indexOf(viewState.archiveOpenFeature) : -1;
+      if (openFeatureIndex < 0) {
         // The render replaced the node the popover was anchored to. Clearing it here keeps the
         // module from holding a detached element until the next time the popover is used.
         closeArchiveFeaturePopover();
       } else {
-        const anchor = document.querySelector(`#archive .archive-feature[data-feature="${viewState.archiveOpenFeature}"] .archive-feature-toggle`);
+        const anchor = document.querySelector(`#archive .archive-feature[data-feature="${openFeatureIndex}"] .archive-feature-toggle`);
         if (anchor instanceof HTMLElement) openArchiveFeaturePopover(anchor, false);
       }
       if (viewState.focusSelector) {
@@ -1195,22 +594,19 @@ window.MDManager = window.MDManager || {};
   }
 
   function toggleBacklog() {
-    if (document.body.classList.contains("archive-view-active")) return;
-    const backlog = document.getElementById("backlog");
-    const button = document.getElementById("toggleBacklog");
-    if (button.disabled) return;
+    const controls = app.render.viewControls();
+    if (controls.view === "archive" || /** @type {HTMLButtonElement} */ (document.getElementById("toggleBacklog")).disabled) return;
     closeViewMenu();
-    const open = backlog.hidden;
-    backlog.hidden = !open;
-    button.setAttribute("aria-pressed", String(open));
+    const open = !controls.backlogOpen;
+    app.render.showViewControls({ backlogOpen: open });
+    const backlog = document.getElementById("backlog");
     if (open) app.layout.fitTitles(backlog.querySelectorAll(".backlog-title, .card-title"));
     app.layout.contentOverflowChanged();
   }
 
   function toggleStats() {
-    if (document.body.classList.contains("archive-view-active")) return;
-    const active = document.body.classList.toggle("hide-stats") === false;
-    document.getElementById("toggleStats").setAttribute("aria-pressed", String(active));
+    const controls = app.render.viewControls();
+    if (project && controls.view !== "archive") app.render.showViewControls({ statsOpen: !controls.statsOpen });
   }
 
   /** @param {Element} release */
@@ -1283,7 +679,7 @@ window.MDManager = window.MDManager || {};
 
   function connectSortable() {
     resetSortables();
-    if (!project || document.body.classList.contains("archive-view-active")) return;
+    if (!project || app.render.viewControls().view === "archive") return;
     const content = document.getElementById("content");
 
     sortables.push(createSortable(content, {
@@ -1303,7 +699,8 @@ window.MDManager = window.MDManager || {};
       /** @param {any} event */
       onEnd(event) {
         clearFeatureHold();
-        if (!project) return;
+        const activeProject = project;
+        if (!activeProject) return;
         if (event.oldIndex === event.newIndex) { dragViewState = null; return; }
         const fromIndex = Number(event.item.dataset.feature);
         const next = event.item.nextElementSibling;
@@ -1312,7 +709,8 @@ window.MDManager = window.MDManager || {};
         const beforeViewState = dragViewState || captureViewState();
         const afterViewState = captureViewState();
         dragViewState = null;
-        perform("Feature moved", () => app.domain.moveFeature(project, fromIndex, toIndex), () => { app.domain.moveFeature(project, toIndex, fromIndex); }, beforeViewState, afterViewState);
+        const feature = activeProject.features[fromIndex];
+        perform("Feature moved", () => app.domain.moveFeature(activeProject, feature, toIndex), () => { app.domain.moveFeature(activeProject, feature, fromIndex); }, beforeViewState, afterViewState);
       }
     }));
 
@@ -1344,7 +742,9 @@ window.MDManager = window.MDManager || {};
           const afterViewState = captureViewState();
           dragViewState = null;
           const activeProject = project;
-          const change = featureTaskChange(activeProject, event.to.closest(".release"), targetFeature => app.domain.moveTask(activeProject, fromFeature, fromIndex, targetFeature, toIndex), targetFeature => { app.domain.moveTask(activeProject, targetFeature, toIndex, fromFeature, fromIndex); });
+          const source = activeProject.features[fromFeature];
+          const task = source.tasks[fromIndex];
+          const change = featureTaskChange(activeProject, event.to.closest(".release"), target => app.domain.moveTask(task, source, target, toIndex), target => { app.domain.moveTask(task, target, source, fromIndex); });
           perform("Task moved", change.redo, change.undo, beforeViewState, afterViewState);
         }
       }));
@@ -1392,24 +792,23 @@ window.MDManager = window.MDManager || {};
           let targetAfter = null;
           const redo = () => {
             if (sourceAfter && targetAfter) {
-              source.lines = sourceAfter.slice();
-              if (target !== source) target.lines = targetAfter.slice();
+              app.domain.setTaskLines(source, sourceAfter);
+              if (target !== source) app.domain.setTaskLines(target, targetAfter);
               return true;
             }
-            app.domain.moveTodo(project, fromFeatureIndex, fromTaskIndex, Number(event.item.dataset.line), toFeatureIndex, toTaskIndex, Number(event.to.dataset.anchorLine), nextLine, previousLine);
+            app.domain.moveTodo({ source, fromLine: Number(event.item.dataset.line), target, anchorLine: Number(event.to.dataset.anchorLine), nextLine, previousLine });
             sourceAfter = source.lines.slice();
             targetAfter = target === source ? sourceAfter : target.lines.slice();
             return sourceBefore.join("\n") !== sourceAfter.join("\n") || targetBefore.join("\n") !== targetAfter.join("\n");
           };
           const undoAction = () => {
-            source.lines = sourceBefore.slice();
-            if (target !== source) target.lines = targetBefore.slice();
+            app.domain.setTaskLines(source, sourceBefore);
+            if (target !== source) app.domain.setTaskLines(target, targetBefore);
           };
           const beforeViewState = dragViewState || captureViewState();
           const afterViewState = captureViewState();
           if (toTask.classList.contains("bodyless-task") && toTask.getAttribute("aria-expanded") !== "true") {
-            const targetViewIndex = [...document.querySelectorAll(viewSelectors.tasks)].indexOf(toTask);
-            if (targetViewIndex >= 0) afterViewState.tasks[targetViewIndex] = true;
+            afterViewState.expandedTasks.add(target);
           }
           dragViewState = null;
           perform("Todo moved", redo, undoAction, beforeViewState, afterViewState, undefined, sourceBefore.join("\n").length + targetBefore.join("\n").length);
@@ -1428,10 +827,9 @@ window.MDManager = window.MDManager || {};
   function setProject(nextProject, onChanged, tab) {
     activeTab = tab;
     if (project !== nextProject) app.editor.close();
-    invalidateStatistics();
+    statistics.invalidate();
     hoveredElement = null;
-    hideArchiveCrosshair();
-    hideArchiveObjectLabel();
+    archivePointer.hide();
     closeArchiveFeaturePopover();
     closeWorkspaceZoom();
     stopWorkspaceZoomAnchor();
@@ -1445,8 +843,7 @@ window.MDManager = window.MDManager || {};
       else tabMenu.close();
     }
     connectSortable();
-    placeClipboardIndicators();
-    markClipboardTabs();
+    clipboard.refresh();
   }
 
   /** @param {Event} event @returns {Element} */
@@ -1459,58 +856,34 @@ window.MDManager = window.MDManager || {};
     return /** @type {HTMLElement} */ (element.closest(selector));
   }
 
-  /** @param {MDProject} activeProject @param {number} featureIndex @param {boolean} animated */
-  async function archiveFeatureWithViewState(activeProject, featureIndex, animated) {
-    const feature = activeProject.features[featureIndex];
+  /** @param {MDProject} activeProject @param {MDFeature | undefined} feature @param {boolean} animated */
+  async function archiveFeatureWithViewState(activeProject, feature, animated) {
+    if (!feature) return;
     if (!app.domain.canArchiveFeature(feature)) {
       app.notifications.show("warning", "Feature not archived", [{ value: feature.title }, " is not 100% complete."]);
       return;
     }
     const pinned = Boolean(feature.isPinned);
-    const featureElement = /** @type {HTMLElement | null} */ (document.querySelector(`${viewSelectors.releases}[data-feature="${featureIndex}"]`));
+    const featureElement = /** @type {HTMLElement | null} */ (document.querySelector(`${viewSelectors.releases}[data-feature="${activeProject.features.indexOf(feature)}"]`));
     const beforeViewState = captureViewState();
     const afterViewState = copyViewState(beforeViewState);
-    const openArchiveFeature = beforeViewState.archiveOpenFeature === null ? null : activeProject.features[beforeViewState.archiveOpenFeature] || null;
-    const entries = featureViewEntries(featureElement);
-    if (featureElement) removeFeatureViewState(afterViewState, featureElement);
-    const base = copyViewState(afterViewState);
     if (animated && featureElement) await animateRemoval(featureElement);
-    const archived = perform("Feature archived", () => {
-      const result = app.domain.archiveFeature(activeProject, activeProject.features.indexOf(feature));
-      const openFeatureIndex = openArchiveFeature ? activeProject.features.indexOf(openArchiveFeature) : -1;
-      afterViewState.archiveOpenFeature = openFeatureIndex >= 0 ? openFeatureIndex : null;
-      afterViewState.archivedTasks = (base.archivedTasks || []).slice();
-      afterViewState.archivedNotes = (base.archivedNotes || []).slice();
-      afterViewState.archivedScrolls = (base.archivedScrolls || []).map(scroll => ({ ...scroll }));
-      if (result) insertFeatureViewState(afterViewState, activeProject, feature, entries);
-      return result;
-    }, () => {
+    const archived = perform("Feature archived", () => app.domain.archiveFeature(feature), () => {
       app.domain.restoreArchivedFeature(activeProject, feature, pinned);
     }, beforeViewState, afterViewState, undefined, 1);
     if (archived) app.notifications.show("info", "Feature archived", [{ value: feature.title }, " archived."]);
   }
 
-  /** @param {MDProject} activeProject @param {number} featureIndex @param {boolean} animated */
-  async function unarchiveFeatureWithViewState(activeProject, featureIndex, animated) {
-    const feature = activeProject.features[featureIndex];
+  /** @param {MDProject} activeProject @param {MDFeature | undefined} feature @param {boolean} animated */
+  async function unarchiveFeatureWithViewState(activeProject, feature, animated) {
     if (!feature?.isArchived) return;
-    const featureElement = /** @type {HTMLElement | null} */ (document.querySelector(`${viewSelectors.archivedReleases}[data-feature="${featureIndex}"]`));
+    const featureElement = /** @type {HTMLElement | null} */ (document.querySelector(`${viewSelectors.releases}.archived[data-feature="${activeProject.features.indexOf(feature)}"]`));
     const beforeViewState = captureViewState();
     const afterViewState = copyViewState(beforeViewState);
     afterViewState.archiveOpenFeature = null;
-    const entries = featureViewEntries(featureElement);
-    if (featureElement) removeFeatureViewState(afterViewState, featureElement);
-    const base = copyViewState(afterViewState);
     if (animated && featureElement) await animateRemoval(featureElement);
-    const unarchived = perform("Feature unarchived", () => {
-      const result = app.domain.unarchiveFeature(activeProject, activeProject.features.indexOf(feature));
-      afterViewState.tasks = base.tasks.slice();
-      afterViewState.featureNotes = base.featureNotes.slice();
-      afterViewState.featureScrolls = base.featureScrolls.map(scroll => ({ ...scroll }));
-      if (result) insertFeatureViewState(afterViewState, activeProject, feature, entries);
-      return result;
-    }, () => {
-      app.domain.archiveFeature(activeProject, activeProject.features.indexOf(feature));
+    const unarchived = perform("Feature unarchived", () => app.domain.unarchiveFeature(feature), () => {
+      app.domain.archiveFeature(feature);
     }, beforeViewState, afterViewState, undefined, 1);
     if (unarchived) app.notifications.show("info", "Feature unarchived", [{ value: feature.title }, " moved to Workspace."]);
   }
@@ -1531,7 +904,7 @@ window.MDManager = window.MDManager || {};
       return;
     }
 
-    const removeRecentButton = eventElement(event).closest(".recent-delete");
+    const removeRecentButton = /** @type {HTMLButtonElement | null} */ (eventElement(event).closest(".recent-delete"));
     if (removeRecentButton) {
       removeRecentButton.disabled = true;
       await animateRemoval(requiredClosest(removeRecentButton, ".recent-file"));
@@ -1581,18 +954,16 @@ window.MDManager = window.MDManager || {};
       closeFeatureMenus();
       const activeProject = project;
       const featureElement = requiredClosest(pendingFeatureAction, ".release");
-      const featureIndex = Number(featureElement.dataset.feature);
+      const feature = activeProject.features[Number(featureElement.dataset.feature)];
       if (pendingFeatureAction.dataset.featureAction === "archive") {
-        await archiveFeatureWithViewState(activeProject, featureIndex, true);
+        await archiveFeatureWithViewState(activeProject, feature, true);
       } else if (pendingFeatureAction.dataset.featureAction === "unarchive") {
-        await unarchiveFeatureWithViewState(activeProject, featureIndex, true);
-      } else if (pendingFeatureAction.dataset.featureAction === "pin") {
-        const pinned = Boolean(activeProject.features[featureIndex].isPinned);
-        const pinnedBefore = activeProject.features.map(feature => Boolean(feature.isPinned));
+        await unarchiveFeatureWithViewState(activeProject, feature, true);
+      } else if (pendingFeatureAction.dataset.featureAction === "pin" && feature) {
+        const pinned = Boolean(feature.isPinned);
+        const pinnedBefore = app.domain.pinnedFeatures(activeProject);
         const viewState = captureViewState();
-        perform(pinned ? "Feature unpinned" : "Feature pinned", () => app.domain.setFeaturePinned(activeProject, featureIndex, !pinned), () => {
-          activeProject.features.forEach((feature, index) => { feature.isPinned = pinnedBefore[index]; });
-        }, viewState, viewState, undefined, 1);
+        perform(pinned ? "Feature unpinned" : "Feature pinned", () => app.domain.setFeaturePinned(activeProject, feature, !pinned), () => app.domain.restorePins(activeProject, pinnedBefore), viewState, viewState, undefined, 1);
       }
       return;
     }
@@ -1608,14 +979,11 @@ window.MDManager = window.MDManager || {};
       app.editor.open(seed, { project: activeProject.title, feature: feature.title }, (/** @type {{title: string, lines: string[]}} */ draft) => {
         if (project !== activeProject) return;
         const task = { title: draft.title, lines: draft.lines.slice() };
-        const taskIndex = feature.tasks.length;
         const afterViewState = copyViewState(beforeViewState);
-        const featureCards = [...featureElement.querySelectorAll(".card")];
-        const viewIndex = featureCards.length ? [...document.querySelectorAll(viewSelectors.tasks)].indexOf(/** @type {Element} */ (featureCards.at(-1))) + 1 : taskViewIndex(featureElement, null);
         // A new task with ToDos opens right away.
-        afterViewState.tasks.splice(viewIndex, 0, app.markdown.taskContent(task).todos.length > 0);
-        const change = featureTaskChange(activeProject, featureElement, featureIndex => app.domain.insertTask(activeProject, featureIndex, taskIndex, task), featureIndex => { app.domain.deleteTask(activeProject, featureIndex, taskIndex); });
-        perform("Task added", change.redo, change.undo, beforeViewState, afterViewState, undefined, task.title.length + task.lines.join("\n").length);
+        if (app.markdown.taskContent(task).todos.length > 0) afterViewState.expandedTasks.add(task);
+        const change = featureTaskChange(activeProject, featureElement, target => app.domain.insertTask(target, target.tasks.length, task), target => { app.domain.deleteTask(target, task); });
+        if (!perform("Task added", change.redo, change.undo, beforeViewState, afterViewState, undefined, task.title.length + task.lines.join("\n").length)) return;
         app.notifications.show("info", "Task added", [{ value: draft.title }, " added to ", { value: feature.title }, "."]);
       }, true);
       return;
@@ -1633,9 +1001,9 @@ window.MDManager = window.MDManager || {};
         const feature = project.features[featureIndex];
         const before = app.domain.copyFeature(feature);
         app.editor.openFeature(activeProject, feature, (/** @type {{title: string, metadata: string, info: string, warn: string}} */ draft) => {
-          if (project !== activeProject || activeProject.features[featureIndex] !== feature) return;
+          if (project !== activeProject || !activeProject.features.includes(feature)) return;
           const after = app.markdown.composeFeatureMetadata(draft);
-          perform("Feature edited", () => app.domain.updateFeature(activeProject, featureIndex, draft.title, after), () => { app.domain.updateFeature(activeProject, featureIndex, before.title, before); }, viewState, viewState, undefined, before.headerLines.join("\n").length + draft.metadata.length);
+          perform("Feature edited", () => app.domain.updateFeature(feature, draft.title, after), () => { app.domain.updateFeature(feature, before.title, before); }, viewState, viewState, undefined, before.headerLines.join("\n").length + draft.metadata.length);
         });
       } else {
         const taskElement = requiredClosest(editButton, ".card");
@@ -1646,9 +1014,9 @@ window.MDManager = window.MDManager || {};
         const task = project.features[featureIndex].tasks[taskIndex];
         const before = { title: task.title, lines: task.lines.slice() };
         app.editor.open(project.features[featureIndex].tasks[taskIndex], { project: project.title, feature: project.features[featureIndex].title }, (/** @type {{title: string, lines: string[]}} */ draft) => {
-          if (project !== activeProject || activeProject.features[featureIndex]?.tasks[taskIndex] !== task) return;
+          if (project !== activeProject || !activeProject.features.some(item => item.tasks.includes(task))) return;
           const after = { title: draft.title, lines: draft.lines.slice() };
-          perform("Task edited", () => app.domain.updateTask(activeProject, featureIndex, taskIndex, after), () => { app.domain.updateTask(activeProject, featureIndex, taskIndex, before); }, viewState, viewState, undefined, before.title.length + before.lines.join("\n").length + after.title.length + after.lines.join("\n").length);
+          perform("Task edited", () => app.domain.updateTask(task, after), () => { app.domain.updateTask(task, before); }, viewState, viewState, undefined, before.title.length + before.lines.join("\n").length + after.title.length + after.lines.join("\n").length);
         });
       }
       return;
@@ -1662,34 +1030,32 @@ window.MDManager = window.MDManager || {};
       return;
     }
 
-    const deleteButton = eventElement(event).closest("[data-delete]");
+    const deleteButton = /** @type {HTMLButtonElement | null} */ (eventElement(event).closest("[data-delete]"));
     if (deleteButton) {
       event.stopPropagation();
       closeFeatureMenus();
-      const featureElement = requiredClosest(deleteButton, ".release");
-      const featureIndex = Number(featureElement.dataset.feature);
+      const kind = deleteButton.dataset.delete;
+      const activeProject = project;
+      const feature = activeProject.features[Number(requiredClosest(deleteButton, ".release").dataset.feature)];
+      const task = kind === "feature" ? null : feature.tasks[Number(requiredClosest(deleteButton, ".card").dataset.task)];
+      const clickedLine = kind === "todo" ? Number(requiredClosest(deleteButton, ".todo-item").dataset.line) : -1;
+      const line = task && clickedLine >= 0 ? task.lines[clickedLine] : "";
+      deleteButton.disabled = true;
+      await animateRemoval(requiredClosest(deleteButton, ".todo-item, .card, .release"));
+      // Another change may have shifted the positions during the animation, so the target is found again by identity.
+      const featureIndex = activeProject.features.indexOf(feature);
+      const taskIndex = task ? feature.tasks.indexOf(task) : -1;
+      const lineIndex = !task ? -1 : task.lines[clickedLine] === line ? clickedLine : task.lines.indexOf(line);
+      if (project !== activeProject || featureIndex < 0 || (task && taskIndex < 0) || (kind === "todo" && lineIndex < 0)) return;
       const beforeViewState = captureViewState();
       const viewState = copyViewState(beforeViewState);
-      const removedElement = requiredClosest(deleteButton, ".todo-item, .card, .release");
-      deleteButton.disabled = true;
-      await animateRemoval(removedElement);
-      if (deleteButton.dataset.delete === "feature") {
-        removeFeatureViewState(viewState, featureElement);
-        const feature = project.features[featureIndex];
-        const deleted = perform("Feature deleted", () => app.domain.deleteFeature(project, featureIndex), () => { app.domain.insertFeature(project, featureIndex, feature); }, beforeViewState, viewState, undefined, feature.title.length + feature.headerLines.join("\n").length + feature.tasks.reduce((size, task) => size + task.title.length + task.lines.join("\n").length, 0));
+      if (kind === "feature") {
+        const deleted = perform("Feature deleted", () => app.domain.deleteFeature(activeProject, feature), () => { app.domain.insertFeature(activeProject, featureIndex, feature); }, beforeViewState, viewState, undefined, feature.title.length + feature.headerLines.join("\n").length + feature.tasks.reduce((size, item) => size + item.title.length + item.lines.join("\n").length, 0));
         if (deleted) app.notifications.show("info", "Feature deleted", [{ value: feature.title }, " deleted."]);
-      } else if (deleteButton.dataset.delete === "task") {
-        const taskElement = requiredClosest(deleteButton, ".card");
-        viewState.tasks.splice([...document.querySelectorAll(viewSelectors.tasks)].indexOf(taskElement), 1);
-        const taskIndex = Number(taskElement.dataset.task);
-        const task = project.features[featureIndex].tasks[taskIndex];
-        const deleted = perform("Task deleted", () => app.domain.deleteTask(project, featureIndex, taskIndex), () => { app.domain.insertTask(project, featureIndex, taskIndex, task); }, beforeViewState, viewState, undefined, task.title.length + task.lines.join("\n").length);
+      } else if (kind === "task" && task) {
+        const deleted = perform("Task deleted", () => app.domain.deleteTask(feature, task), () => { app.domain.insertTask(feature, taskIndex, task); }, beforeViewState, viewState, undefined, task.title.length + task.lines.join("\n").length);
         if (deleted) app.notifications.show("info", "Task deleted", [{ value: task.title }, " deleted."]);
-      } else {
-        const taskElement = requiredClosest(deleteButton, ".card");
-        const task = project.features[featureIndex].tasks[Number(taskElement.dataset.task)];
-        const lineIndex = Number(requiredClosest(deleteButton, ".todo-item").dataset.line);
-        const line = task.lines[lineIndex];
+      } else if (task) {
         perform("Todo deleted", () => app.domain.deleteTodo(task, lineIndex), () => { app.domain.insertTodo(task, lineIndex, line); }, beforeViewState, viewState, undefined, line.length);
       }
       return;
@@ -1710,9 +1076,9 @@ window.MDManager = window.MDManager || {};
       const wasTaskComplete = taskComplete(task);
       const wasFeatureComplete = featureComplete(feature);
       const completingTodo = checkbox.dataset.checked !== "true";
-      const beforeLine = task.lines[lineIndex];
+      const beforeLines = task.lines.slice();
       const viewState = captureViewState();
-      const didChange = perform(completingTodo ? "Todo completed" : "Todo reopened", () => app.domain.setTodo(task, lineIndex, completingTodo), () => { task.lines[lineIndex] = beforeLine; }, viewState, viewState, { render: false }, beforeLine.length);
+      const didChange = perform(completingTodo ? "Todo completed" : "Todo reopened", () => app.domain.setTodo(task, lineIndex, completingTodo), () => app.domain.setTaskLines(task, beforeLines), viewState, viewState, { render: false }, beforeLines[lineIndex].length);
       if (!didChange) return;
       app.render.updateTodo(project, featureIndex, taskIndex, lineIndex);
       app.searchPalette.invalidate();
@@ -1785,11 +1151,11 @@ window.MDManager = window.MDManager || {};
     const copyTarget = hoveredCopyTarget(target);
     if (copyTarget) {
       hoveredElement = copyTarget;
-      if (copyHovered(event.ctrlKey || event.metaKey)) event.preventDefault();
+      if (clipboard.copy(hoveredElement, event.ctrlKey || event.metaKey)) event.preventDefault();
       return;
     }
-    if (clipboard.length) {
-      if (pasteAt(lastPointer)) event.preventDefault();
+    if (clipboard.hasContent()) {
+      if (clipboard.pasteAt(lastPointer)) event.preventDefault();
       return;
     }
     hoveredElement = null;
@@ -1817,22 +1183,19 @@ window.MDManager = window.MDManager || {};
   archive.addEventListener("mouseout", handleTitleLeave);
   tabSwitcher.addEventListener("mouseover", handleTitleEnter);
   tabSwitcher.addEventListener("mouseout", handleTitleLeave);
-  archive.addEventListener("pointerover", moveArchiveObjectLabel);
+  archive.addEventListener("pointerover", archivePointer.moveLabel);
   archive.addEventListener("pointerenter", () => archive.classList.remove("archive-pointer-outside"));
   archive.addEventListener("pointermove", event => {
     if (archive.classList.contains("archive-pointer-outside")) archive.classList.remove("archive-pointer-outside");
-    moveArchiveObjectLabel(event);
-    moveArchiveCrosshair(event);
+    archivePointer.move(event);
   });
   archive.addEventListener("pointerleave", () => {
     archive.classList.add("archive-pointer-outside");
-    hideArchiveCrosshair();
-    hideArchiveObjectLabel();
+    archivePointer.hide();
   });
   window.addEventListener("blur", () => {
     archive.classList.add("archive-pointer-outside");
-    hideArchiveCrosshair();
-    hideArchiveObjectLabel();
+    archivePointer.hide();
   });
   window.addEventListener("focus", () => archive.classList.remove("archive-pointer-outside"));
   archive.addEventListener("click", event => {
@@ -1843,12 +1206,12 @@ window.MDManager = window.MDManager || {};
     }
     const unarchiveButton = /** @type {HTMLElement | null} */ (target.closest("[data-unarchive-feature]"));
     if (unarchiveButton && project) {
-      void unarchiveFeatureWithViewState(project, Number(unarchiveButton.dataset.unarchiveFeature), false);
+      void unarchiveFeatureWithViewState(project, project.features[Number(unarchiveButton.dataset.unarchiveFeature)], false);
       return;
     }
     const archiveButton = /** @type {HTMLElement | null} */ (target.closest("[data-archive-feature]"));
     if (archiveButton && project) {
-      void archiveFeatureWithViewState(project, Number(archiveButton.dataset.archiveFeature), false);
+      void archiveFeatureWithViewState(project, project.features[Number(archiveButton.dataset.archiveFeature)], false);
       return;
     }
     const button = /** @type {HTMLElement | null} */ (target.closest(".archive-feature-toggle"));
@@ -1864,15 +1227,11 @@ window.MDManager = window.MDManager || {};
   });
   archive.addEventListener("scroll", event => {
     if (event.target instanceof Element && event.target.matches(".archive-object-label")) return;
-    if (archiveCrosshairState && event.target === archiveCrosshairState.scroller && archiveCrosshairState.scroller.scrollLeft !== archiveCrosshairState.scrollLeft) hideArchiveCrosshair();
+    archivePointer.scrolled(event.target);
     scheduleArchivePopoverPosition();
   }, true);
   window.addEventListener("resize", () => {
-    hideArchiveCrosshair();
-    if (archiveObjectLabel) {
-      archiveObjectLabel.label.style.removeProperty("--archive-object-width");
-      archiveObjectLabel.label.style.removeProperty("--archive-object-height");
-    }
+    archivePointer.resized();
     scheduleArchivePopoverPosition();
   });
   document.getElementById("toggleBacklog").addEventListener("click", toggleBacklog);
@@ -1886,7 +1245,7 @@ window.MDManager = window.MDManager || {};
     const stored = tab ? tabViewStates.get(tab) : undefined;
     const shared = { view: current.view, backlogOpen: current.backlogOpen, statsOpen: current.statsOpen, backlogScrollLeft: current.backlogScrollLeft, backlogScrollTop: current.backlogScrollTop, archiveOpenFeature: null, focusSelector: undefined, tab };
     if (stored) return { ...copyViewState(stored), ...shared };
-    return { ...current, ...shared, tasks: [], featureNotes: [], featureScrolls: [], archivedTasks: [], archivedNotes: [], archivedScrolls: [], contentScrollLeft: 0, contentScrollTop: 0, archiveScrollLeft: 0, archiveScrollTop: 0 };
+    return { ...current, ...shared, expandedTasks: new Set(), openNotes: new Map(), featureScrolls: new Map(), contentScrollLeft: 0, contentScrollTop: 0, archiveScrollLeft: 0, archiveScrollTop: 0 };
   }
 
   /** Keeps the view state of the tab on screen before another tab replaces it. @param {MDTab} tab */
@@ -1902,11 +1261,10 @@ window.MDManager = window.MDManager || {};
     const feature = activeProject.features[featureIndex];
     const beforeViewState = captureViewState();
     const afterViewState = copyViewState(beforeViewState);
-    removeFeatureViewState(afterViewState, featureElement);
     /** @type {ReturnType<typeof app.domain.moveFeatureToTab>} */
     let moved = null;
     const done = perform("Feature moved to tab", () => {
-      moved = app.domain.moveFeatureToTab(activeProject, featureIndex, tab);
+      moved = app.domain.moveFeatureToTab(activeProject, feature, tab);
       return Boolean(moved);
     }, () => {
       if (moved) app.domain.returnFeatureToTab(activeProject, moved);
@@ -1934,7 +1292,7 @@ window.MDManager = window.MDManager || {};
     if (!project) return;
     tabSortable?.destroy();
     app.render.tabSwitcher(tabEntries(), app.domain.canRemoveTab(project));
-    markClipboardTabs();
+    clipboard.markTabs();
     document.getElementById("tabSwitcherButton")?.setAttribute("aria-expanded", "true");
     tabSortable = createSortable(/** @type {HTMLElement} */ (tabSwitcher.querySelector(".tab-switcher-list")), {
       draggable: ".tab-entry",
@@ -1951,7 +1309,8 @@ window.MDManager = window.MDManager || {};
         const toIndex = sortable.dropIndex({ fromIndex, next: next ? Number(next.dataset.tab) : null, previous: previous ? Number(previous.dataset.tab) : null, fallback: fromIndex, sameList: true });
         const activeProject = project;
         const viewState = captureViewState();
-        perform("Tab moved", () => app.domain.moveTab(activeProject, fromIndex, toIndex), () => { app.domain.moveTab(activeProject, toIndex, fromIndex); }, viewState, copyViewState(viewState));
+        const tab = activeProject.tabs[fromIndex];
+        perform("Tab moved", () => app.domain.moveTab(activeProject, tab, toIndex), () => { app.domain.moveTab(activeProject, tab, fromIndex); }, viewState, copyViewState(viewState));
       }
     });
   }
@@ -1988,37 +1347,14 @@ window.MDManager = window.MDManager || {};
     });
   }
 
-  /**
-   * Opens the tab dialog. `submit` returns a problem to show, or "" when the dialog may close.
-   * @param {{title: string, text?: string, first?: {label: string, value: string} | null, second?: {label: string, value: string} | null, confirm: string, submit: (first: string, second: string) => string}} options
-   */
-  function openTabDialog({ title, text = "", first = null, second = null, confirm, submit }) {
-    byId("tabDialogTitle").textContent = title;
-    byId("tabDialogText").textContent = text;
-    byId("tabDialogText").hidden = !text;
-    for (const [key, field] of /** @type {Array<["First" | "Second", {label: string, value: string} | null]>} */ ([["First", first], ["Second", second]])) {
-      byId(`tabDialog${key}Field`).hidden = !field;
-      byId(`tabDialog${key}Label`).textContent = field?.label || "";
-      /** @type {HTMLInputElement} */ (byId(`tabDialog${key}`)).value = field?.value || "";
-    }
-    byId("tabDialogError").hidden = true;
-    byId("tabDialogConfirm").textContent = confirm;
-    // Deleting is a warning; creating and renaming confirm in green.
-    byId("tabDialogConfirm").classList.toggle("dirty", confirm === "Delete");
-    byId("tabDialogConfirm").classList.toggle("tab-dialog-positive", confirm !== "Delete");
-    tabDialogSubmit = submit;
-    tabDialog.showModal();
-    const input = /** @type {HTMLInputElement} */ (byId("tabDialogFirst"));
-    if (first) input.select();
-    else byId("tabDialogConfirm").focus();
-  }
-
   /** @param {string} name @param {MDTab | null} [except] @param {string} [other] */
   function tabNameProblem(name, except = null, other) {
     if (!project) return "";
     const problem = app.domain.tabTitleProblem(project, name, except);
     if (problem === "empty") return "Enter a name.";
     if (problem === "duplicate") return `A tab named "${name.trim()}" already exists.`;
+    const titleProblem = app.markdown.titleProblem(name.trim());
+    if (titleProblem) return titleProblem;
     if (other !== undefined && name.trim() === other.trim()) return "Use two different names.";
     return "";
   }
@@ -2028,7 +1364,7 @@ window.MDManager = window.MDManager || {};
     const activeProject = project;
     // The first tab of a file with features but without tab headings names the existing features too.
     const implicit = !activeProject.tabs.length && activeProject.features.some(feature => !feature.isBacklog);
-    openTabDialog({
+    app.tabDialog.open({
       title: "New tab",
       first: { label: implicit ? "Name for the existing tab" : "Name for the new tab", value: "" },
       second: implicit ? { label: "Name for the new tab", value: "" } : null,
@@ -2058,7 +1394,7 @@ window.MDManager = window.MDManager || {};
   function renameTab(tab) {
     if (!project) return;
     const activeProject = project;
-    openTabDialog({
+    app.tabDialog.open({
       title: "Rename tab",
       first: { label: "Name", value: tab.title },
       confirm: "Rename",
@@ -2100,7 +1436,7 @@ window.MDManager = window.MDManager || {};
       remove();
       return;
     }
-    openTabDialog({
+    app.tabDialog.open({
       title: "Delete tab",
       text: `"${tab.title}" and its ${count === 1 ? "feature" : `${count} features`} will be deleted.`,
       confirm: "Delete",
@@ -2204,17 +1540,6 @@ window.MDManager = window.MDManager || {};
       items[current].click();
     }
   });
-  tabDialog.addEventListener("submit", event => {
-    event.preventDefault();
-    const problem = tabDialogSubmit?.(/** @type {HTMLInputElement} */ (byId("tabDialogFirst")).value, /** @type {HTMLInputElement} */ (byId("tabDialogSecond")).value) || "";
-    byId("tabDialogError").textContent = problem;
-    byId("tabDialogError").hidden = !problem;
-    if (!problem) tabDialog.close();
-  });
-  tabDialog.addEventListener("input", () => { byId("tabDialogError").hidden = true; });
-  tabDialog.addEventListener("close", () => { tabDialogSubmit = null; });
-  byId("tabDialogCancel").addEventListener("click", () => tabDialog.close());
-  modal.closeOnBackdrop({ dialog: tabDialog, close: () => tabDialog.close() });
 
   document.getElementById("addFeature").addEventListener("click", () => {
     closeHelp();
@@ -2242,14 +1567,10 @@ window.MDManager = window.MDManager || {};
       const feature = { ...metadata, title: draft.title, tasks, isBacklog: false, tab: activeTab };
       const featureIndex = app.domain.tabRange(activeProject, activeTab).end;
       const afterViewState = copyViewState(beforeViewState);
-      const taskIndex = document.querySelectorAll(`${viewSelectors.releases} .card`).length;
-      afterViewState.tasks.splice(taskIndex, 0, ...tasks.map(() => false));
-      const noteIndex = document.querySelectorAll(`${viewSelectors.releases} .feature-note`).length;
-      afterViewState.featureNotes.splice(noteIndex, 0, ...feature.notes.map(() => false));
-      afterViewState.featureScrolls.push({ left: 0, top: 0 });
       const size = feature.title.length + feature.headerLines.join("\n").length + tasks.reduce((/** @type {number} */ total, /** @type {MDTask} */ task) => total + task.title.length + task.lines.join("\n").length, 0);
-      const added = perform("Feature added", () => app.domain.insertFeature(activeProject, featureIndex, feature), () => { app.domain.deleteFeature(activeProject, featureIndex); }, beforeViewState, afterViewState, undefined, size);
-      if (added) requestAnimationFrame(() => {
+      const added = perform("Feature added", () => app.domain.insertFeature(activeProject, featureIndex, feature), () => { app.domain.deleteFeature(activeProject, feature); }, beforeViewState, afterViewState, undefined, size);
+      if (!added) return;
+      requestAnimationFrame(() => {
         document.querySelector(`#content > .release[data-feature="${featureIndex}"]`)?.scrollIntoView({ behavior: reducedMotion.matches ? "auto" : "smooth", block: "nearest", inline: "nearest" });
       });
       app.notifications.show("info", "Feature added", [{ value: draft.title }, " added to ", { value: projectTitle }, "."]);
@@ -2264,7 +1585,7 @@ window.MDManager = window.MDManager || {};
   });
   document.getElementById("toggleSounds").addEventListener("click", event => {
     const button = /** @type {HTMLButtonElement} */ (event.currentTarget);
-    const muted = button.getAttribute("aria-pressed") !== "true";
+    const muted = !app.sounds.isMuted();
     button.setAttribute("aria-pressed", String(muted));
     button.setAttribute("aria-label", muted ? "Unmute sounds" : "Mute sounds");
     button.dataset.tooltip = muted ? "Unmute sounds" : "Mute sounds";
@@ -2296,6 +1617,8 @@ window.MDManager = window.MDManager || {};
   document.getElementById("showArchiveView").addEventListener("click", () => setView("archive"));
   const workspaceZoomButton = document.getElementById("toggleWorkspaceZoom");
   const featureWidth = /** @type {HTMLInputElement} */ (document.getElementById("featureWidth"));
+  /** @returns {MDFeatureWidth} */
+  const selectedFeatureWidth = () => app.render.featureWidths[Number(featureWidth.value)] || app.render.featureWidths[0];
   workspaceZoomButton.addEventListener("click", event => {
     event.stopPropagation();
     workspaceZoomPinned = !workspaceZoomPinned;
@@ -2303,14 +1626,13 @@ window.MDManager = window.MDManager || {};
     if (workspaceZoomPinned) featureWidth.focus();
   });
   featureWidth.addEventListener("input", () => {
-    const width = [380, 460, 540][Number(featureWidth.value)] || 380;
+    const width = selectedFeatureWidth();
     if (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--feature-width")) !== width) startWorkspaceZoomAnchor();
     app.render.featureWidth(width);
     app.layout.layout();
   });
   featureWidth.addEventListener("change", () => {
-    const width = [380, 460, 540][Number(featureWidth.value)] || 380;
-    featureWidthCommitted?.(width);
+    featureWidthCommitted?.(selectedFeatureWidth());
   });
   document.getElementById("content").addEventListener("transitionend", event => {
     if (event.propertyName !== "flex-basis" || !eventElement(event).matches("#content > .release")) return;
@@ -2325,7 +1647,7 @@ window.MDManager = window.MDManager || {};
     if (event.key === "Tab" && !document.querySelector("dialog[open]")) event.preventDefault();
   });
   document.addEventListener("keydown", event => {
-    if (!document.body.classList.contains("archive-view-active") || document.querySelector("dialog[open]") || tabSwitcher.contains(eventElement(event)) || eventElement(event).id === "projectTitleInput") return;
+    if (app.render.viewControls().view !== "archive" || document.querySelector("dialog[open]") || tabSwitcher.contains(eventElement(event)) || eventElement(event).id === "projectTitleInput") return;
     const key = event.key.toLowerCase();
     const applicationKey = ["tab", "enter", " ", "escape", "arrowup", "arrowdown", "arrowleft", "arrowright", "home", "end", "pageup", "pagedown"].includes(key);
     const shortcut = (event.ctrlKey || event.metaKey) && !event.altKey && ["s", "o", "c", "v", "z", "y"].includes(key);
@@ -2339,8 +1661,8 @@ window.MDManager = window.MDManager || {};
     target: document,
     // The statistics dialog blocks every shortcut and keeps the browser from acting on the application ones.
     guard(event) {
-      if (tabDialog.open) return false;
-      if (!statisticsDialog.open) return true;
+      if (app.tabDialog.isOpen()) return false;
+      if (!statistics.isOpen()) return true;
       if ((event.ctrlKey || event.metaKey) && !event.altKey && ["s", "o", "v", "z", "y"].includes(event.key.toLowerCase())) event.preventDefault();
       return false;
     },
@@ -2349,7 +1671,7 @@ window.MDManager = window.MDManager || {};
     editable: target => keymap.isEditable(target, { selector: "input,textarea,[contenteditable='true']", ignoreClosedDialogs: true })
   });
   const noDialog = () => !document.querySelector("dialog[open]");
-  const inWorkspace = () => noDialog() && !document.body.classList.contains("archive-view-active");
+  const inWorkspace = () => noDialog() && app.render.viewControls().view !== "archive";
   shortcuts.bind("any+escape", () => {
     addMenu.close();
     tabMenu.close();
@@ -2364,8 +1686,8 @@ window.MDManager = window.MDManager || {};
   shortcuts.bind("mod+o", () => {
     if (!document.querySelector("#taskEditor[open],#featureEditor[open]")) void openFile?.();
   }, { inEditable: true });
-  shortcuts.bind("mod+c", () => copyHovered(), { when: () => window.getSelection()?.isCollapsed !== false });
-  shortcuts.bind("mod+v", () => pasteAt(/** @type {{x: number, y: number}} */ (lastPointer)), { when: () => Boolean(clipboard.length && lastPointer) });
+  shortcuts.bind("mod+c", () => clipboard.copy(hoveredElement), { when: () => window.getSelection()?.isCollapsed !== false });
+  shortcuts.bind("mod+v", () => clipboard.pasteAt(/** @type {{x: number, y: number}} */ (lastPointer)), { when: () => Boolean(clipboard.hasContent() && lastPointer) });
   shortcuts.bind("mod+z", () => { undo?.(); });
   shortcuts.bind(["mod+shift+z", "ctrl+y"], () => { redo?.(); });
   shortcuts.bind("shift?+a", () => { setView("archive"); }, { when: noDialog });
@@ -2382,16 +1704,17 @@ window.MDManager = window.MDManager || {};
   }
 
   document.getElementById("toggleMetadata").addEventListener("click", event => {
-    const active = document.body.classList.toggle("show-metadata");
-    (/** @type {HTMLElement} */ (event.currentTarget)).setAttribute("aria-pressed", String(active));
+    shown.metadata = !shown.metadata;
+    document.body.classList.toggle("show-metadata", shown.metadata);
+    (/** @type {HTMLElement} */ (event.currentTarget)).setAttribute("aria-pressed", String(shown.metadata));
     app.layout.equalizeReleaseHeaders();
     app.layout.layout();
   });
 
   document.getElementById("toggleStats").addEventListener("click", toggleStats);
 
-  /** @param {MDViewOptions} changes */
-  function changeViewOptions(changes) {
+  /** Shows or hides archived features in the workspace or finished ones in the archive. @param {keyof MDViewOptions} option */
+  function toggleViewOption(option) {
     if (!project || !viewOptionsChanged) return;
     closeViewMenu();
     const viewState = captureViewState();
@@ -2402,20 +1725,17 @@ window.MDManager = window.MDManager || {};
     const releases = [...document.querySelectorAll(viewSelectors.releases)].map(release => ({ release: /** @type {HTMLElement} */ (release), rect: release.getBoundingClientRect() }));
     const anchor = (releases.find(item => item.rect.left >= visibleLeft - 1) || releases.find(item => item.rect.right > visibleLeft))?.release;
     const anchorLeft = anchor ? anchor.offsetLeft : 0;
-    viewOptionsChanged(changes, viewState);
+    viewOptionsChanged(option, viewState);
     const moved = anchor ? /** @type {HTMLElement | null} */ (document.querySelector(`${viewSelectors.releases}[data-feature="${anchor.dataset.feature}"]`)) : null;
     if (moved) viewState.contentScrollLeft = Math.max(0, viewState.contentScrollLeft + moved.offsetLeft - anchorLeft);
   }
 
-  document.getElementById("toggleArchived").addEventListener("click", () => changeViewOptions({ showArchived: !archivedShown() }));
-  document.getElementById("toggleDone").addEventListener("click", event => {
-    changeViewOptions({ showDone: (/** @type {HTMLElement} */ (event.currentTarget)).getAttribute("aria-pressed") !== "true" });
-  });
+  document.getElementById("toggleArchived").addEventListener("click", () => toggleViewOption("showArchived"));
+  document.getElementById("toggleDone").addEventListener("click", () => toggleViewOption("showDone"));
   document.getElementById("toggleClock").addEventListener("click", event => {
-    const clock = document.getElementById("appClock");
-    const active = clock.hidden;
-    clock.hidden = !active;
-    (/** @type {HTMLElement} */ (event.currentTarget)).setAttribute("aria-pressed", String(active));
+    shown.clock = !shown.clock;
+    document.getElementById("appClock").hidden = !shown.clock;
+    (/** @type {HTMLElement} */ (event.currentTarget)).setAttribute("aria-pressed", String(shown.clock));
   });
   document.getElementById("projectStats").addEventListener("click", event => {
     const menuButton = eventElement(event).closest(".stats-menu-button");
@@ -2432,9 +1752,8 @@ window.MDManager = window.MDManager || {};
     const action = eventElement(event).closest("[data-stats-action]")?.getAttribute("data-stats-action");
     if (!action) return;
     closeFeatureMenus();
-    if (action === "expand") { event.stopPropagation(); openStatistics(); return; }
-    document.body.classList.add("hide-stats");
-    document.getElementById("toggleStats").setAttribute("aria-pressed", "false");
+    if (action === "expand") { event.stopPropagation(); statistics.open(); return; }
+    app.render.showViewControls({ statsOpen: false });
   });
 
   document.getElementById("reloadApp").addEventListener("click", () => window.location.reload());
@@ -2478,10 +1797,11 @@ window.MDManager = window.MDManager || {};
       selectTab(tab) { if (tab !== activeTab) selectTab?.(tab); }
     },
     setProject,
-    invalidateStatistics,
-    clearClipboard() { setClipboard([]); },
+    invalidateStatistics: statistics.invalidate,
+    clearClipboard: clipboard.clear,
     startClock,
     getViewState: captureViewState,
+    transferViewState,
     restoreViewState: restoreInteractionState,
     /** @param {(index: number) => void} callback */
     setOpenRecent(callback) { openRecent = callback; },
@@ -2493,7 +1813,7 @@ window.MDManager = window.MDManager || {};
     setCreateProject(callback) { createProject = callback; },
     /** @param {(width: number) => void} callback */
     setFeatureWidthCommitted(callback) { featureWidthCommitted = callback; },
-    /** @param {(changes: MDViewOptions, viewState: MDViewState) => void} callback */
+    /** @param {(option: keyof MDViewOptions, viewState: MDViewState) => void} callback */
     setViewOptionsChanged(callback) { viewOptionsChanged = callback; },
     /** @param {(tab: MDTab | null) => void} callback */
     setSelectTab(callback) { selectTab = callback; },
@@ -2511,8 +1831,8 @@ window.MDManager = window.MDManager || {};
     setUndoSystemState(state) {
       controlState = state;
       showSaveState();
-      const undoButton = document.getElementById("undoChange");
-      const redoButton = document.getElementById("redoChange");
+      const undoButton = /** @type {HTMLButtonElement} */ (document.getElementById("undoChange"));
+      const redoButton = /** @type {HTMLButtonElement} */ (document.getElementById("redoChange"));
       undoButton.disabled = state.undo.disabled;
       redoButton.disabled = state.redo.disabled;
       undoButton.dataset.tooltip = state.undo.label;

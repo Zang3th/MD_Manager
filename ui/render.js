@@ -1,7 +1,7 @@
 import { dates, markdown } from "@zang3th/md-libs/core";
 import { segmented } from "@zang3th/md-libs/ui";
 
-window.MDManager = window.MDManager || {};
+window.MDManager = window.MDManager || /** @type {MDApp} */ ({});
 
 (function (app) {
   const deleteIcon = '<svg class="ui-icon" aria-hidden="true" viewBox="0 0 32 32"><use href="#icon-close"></use></svg>';
@@ -14,6 +14,7 @@ window.MDManager = window.MDManager || {};
   const dotsIcon = '<svg class="ui-icon" aria-hidden="true" viewBox="0 0 32 32"><use href="#icon-dots"></use></svg>';
   const expandIcon = '<svg class="ui-icon" aria-hidden="true" viewBox="0 0 32 32"><use href="#icon-expand"></use></svg>';
   const pinIcon = '<svg class="ui-icon" aria-hidden="true" viewBox="0 0 32 32"><use href="#icon-pin"></use></svg>';
+  /** The zoom steps of the feature cards, in pixels; the first is the default. @type {MDFeatureWidth[]} */
   const featureWidths = [380, 460, 540];
   let taskContentCache = new WeakMap();
   /** @type {MDStatisticsCounts | null} */
@@ -25,7 +26,7 @@ window.MDManager = window.MDManager || {};
 
   /** @param {number} width @returns {number} */
   function setFeatureWidth(width) {
-    const index = featureWidths.indexOf(width);
+    const index = featureWidths.indexOf(/** @type {MDFeatureWidth} */ (width));
     const selectedIndex = index < 0 ? 0 : index;
     const selectedWidth = featureWidths[selectedIndex];
     const percentage = 100 + selectedIndex * 20;
@@ -73,8 +74,8 @@ window.MDManager = window.MDManager || {};
     }).join("");
   }
 
-  /** @param {{text: string, indent: number, children: Array<*>}[]} items */
-  function nestedNoteList(items) {
+  /** A list nested by the indentation of its items. @param {{text: string, indent: number}[]} items @param {string} [className] */
+  function nestedList(items, className = "") {
     /** @type {{text: string, indent: number, children: Array<*>}[]} */
     const roots = [];
     /** @type {{text: string, indent: number, children: Array<*>}[]} */
@@ -85,9 +86,21 @@ window.MDManager = window.MDManager || {};
       (stack.length ? stack[stack.length - 1].children : roots).push(node);
       stack.push(node);
     }
-    /** @param {typeof roots} nodes @returns {string} */
-    const render = nodes => `<ul>${nodes.map(node => `<li><span>${inlineMarkdown(node.text)}</span>${node.children.length ? render(node.children) : ""}</li>`).join("")}</ul>`;
-    return render(roots);
+    /** @param {typeof roots} nodes @param {string} [attributes] @returns {string} */
+    const render = (nodes, attributes = "") => `<ul${attributes}>${nodes.map(node => `<li><span>${inlineMarkdown(node.text)}</span>${node.children.length ? render(node.children) : ""}</li>`).join("")}</ul>`;
+    return render(roots, className ? ` class="${className}"` : "");
+  }
+
+  /** @param {string} text */
+  function codeBlock(text) {
+    return `<pre><code>${escapeHtml(text)}</code></pre>`;
+  }
+
+  /** A paragraph, list, or code block of task text. @param {MDTextBlock} block @param {string} [paragraphClass] */
+  function textBlock(block, paragraphClass = "") {
+    if (block.type === "code") return codeBlock(block.text);
+    if (block.type === "list") return nestedList(block.items, "text-list");
+    return `<p${paragraphClass ? ` class="${paragraphClass}"` : ""}>${inlineMarkdown(block.text)}</p>`;
   }
 
   /** @param {MDTask} task @returns {MDTaskContent} */
@@ -107,22 +120,47 @@ window.MDManager = window.MDManager || {};
       const noteType = note.noteType || note.type;
       const title = noteType === "warn" ? "Warn" : "Info";
       let content = "";
-      /** @type {{text: string, indent: number, children: Array<*>}[]} */
+      /** @type {{text: string, indent: number}[]} */
       let listItems = [];
       const flushList = () => {
         if (!listItems.length) return;
-        content += nestedNoteList(listItems);
+        content += nestedList(listItems);
         listItems = [];
       };
       for (const item of note.items) {
-        if (item.paragraph) {
+        if (item.paragraph || item.code) {
           flushList();
-          content += `<p>${inlineMarkdown(item.text)}</p>`;
-        } else listItems.push({ text: item.text, indent: item.indent || 0, children: [] });
+          content += item.code ? codeBlock(item.text) : `<p>${inlineMarkdown(item.text)}</p>`;
+        } else listItems.push({ text: item.text, indent: item.indent || 0 });
       }
       flushList();
-      return `<section class="task-note task-${noteType}${collapsible ? " feature-note collapsed" : ""}"${collapsible ? ' aria-expanded="false"' : ""}>${collapsible ? `<button class="note-toggle" type="button">${title}</button>` : `<h4>${title}</h4>`}${content}</section>`;
+      return `<section class="task-note task-${noteType}${collapsible ? " feature-note collapsed" : ""}"${collapsible ? ` data-note="${noteType}" aria-expanded="false"` : ""}>${collapsible ? `<button class="note-toggle" type="button">${title}</button>` : `<h4>${title}</h4>`}${content}</section>`;
     }).join("");
+  }
+
+  /**
+   * Nesting depth of each todo, at most 3: a todo is nested under the closest less indented todo before it,
+   * so that an indented first todo stays at the top level, as in a Markdown list.
+   * @param {MDTodo[]} todos
+   */
+  function depths(todos) {
+    /** @type {number[]} */
+    const stack = [];
+    return todos.map(todo => {
+      while (stack.length && todo.indent <= stack[stack.length - 1]) stack.pop();
+      stack.push(todo.indent);
+      return Math.min(3, stack.length - 1);
+    });
+  }
+
+  /** @param {MDTodo[]} todos @param {boolean} readOnly */
+  function todoItems(todos, readOnly) {
+    const levels = depths(todos);
+    return todos.map((todo, index) => `<div class="todo-item" data-line="${todo.lineIndex}"${levels[index] ? ` data-depth="${levels[index]}"` : ""}>
+          ${readOnly ? `<span class="checkbox${todo.checked ? " checked" : ""}" aria-hidden="true">${todo.checked ? checkIcon : ""}</span>` : `<button class="checkbox${todo.checked ? " checked" : ""}" data-checked="${todo.checked}" type="button" aria-label="Toggle todo" aria-pressed="${todo.checked}">${todo.checked ? checkIcon : ""}</button>`}
+          <span class="todo-text${todo.checked ? " completed" : ""}">${inlineMarkdown(todo.text)}</span>
+          ${readOnly ? "" : `<button class="delete-btn" data-delete="todo" type="button" aria-label="Delete todo" data-tooltip="Delete todo">${deleteIcon}</button>`}
+        </div>`).join("");
   }
 
   /** @param {MDTask} task @param {boolean} [readOnly] */
@@ -133,70 +171,60 @@ window.MDManager = window.MDManager || {};
     return `${notes.length ? `<div class="task-notes">${notesMarkup(notes)}</div>` : ""}
       <div class="task-blocks">${content.blocks.map(block => {
       if (block.type === "note") return "";
-      if (block.type === "paragraph") {
-        return `<p>${inlineMarkdown(block.text)}</p>`;
-      }
       if (!block.title && !block.descriptions.length && !block.todos.length && content.todos.length > 0) return "";
       const showSeparator = hasPreviousTodo;
       if (block.todos.length) hasPreviousTodo = true;
       return `<section class="todo-group">${block.title ? `<div class="todo-separator${showSeparator ? " todo-separator-divided" : ""}">${inlineMarkdown(block.title)}</div>` : ""}
-        ${block.sections.map(section => `${section.descriptions.map(description => `<p class="todo-description">${inlineMarkdown(description.text)}</p>`).join("")}
-        <div class="todo-list" data-anchor-line="${section.lineIndex}">${section.todos.map(todo => `<div class="todo-item" data-line="${todo.lineIndex}">
-          ${readOnly ? `<span class="checkbox${todo.checked ? " checked" : ""}" aria-hidden="true">${todo.checked ? checkIcon : ""}</span>` : `<button class="checkbox${todo.checked ? " checked" : ""}" data-checked="${todo.checked}" type="button" aria-label="Toggle todo" aria-pressed="${todo.checked}">${todo.checked ? checkIcon : ""}</button>`}
-          <span class="todo-text${todo.checked ? " completed" : ""}">${inlineMarkdown(todo.text)}</span>
-          ${readOnly ? "" : `<button class="delete-btn" data-delete="todo" type="button" aria-label="Delete todo" data-tooltip="Delete todo">${deleteIcon}</button>`}
-        </div>`).join("")}</div>`).join("")}</section>`;
+        ${block.sections.map(section => `${section.descriptions.map(description => textBlock(description, "todo-description")).join("")}
+        <div class="todo-list" data-anchor-line="${section.lineIndex}">${todoItems(section.todos, readOnly)}</div>`).join("")}</section>`;
     }).join("")}</div>`;
   }
 
-  // Archived cards shown in the Workspace keep their own view-state index space, so showing or
-  // hiding them never shifts the indices recorded for the regular cards.
   const viewSelectors = {
-    tasks: "#content > .release:not(.archived) .card, #backlog .card",
-    notes: "#content > .release:not(.archived) .feature-note",
-    releases: "#content > .release:not(.archived)",
-    archivedTasks: "#content > .release.archived .card",
-    archivedNotes: "#content > .release.archived .feature-note",
-    archivedReleases: "#content > .release.archived"
+    cards: "#content > .release .card, #backlog .card",
+    notes: "#content > .release .feature-note",
+    releases: "#content > .release"
   };
 
-  /** @param {string} selector @param {boolean[] | undefined} states */
-  function restoreTasks(selector, states) {
-    document.querySelectorAll(selector).forEach((task, index) => {
-      if (task.classList.contains("bodyless-task")) {
-        task.removeAttribute("aria-expanded");
-        task.querySelector(".card-body").hidden = true;
-        return;
-      }
-      const expanded = states?.[index] ?? false;
-      task.setAttribute("aria-expanded", String(expanded));
-      task.querySelector(".card-body").hidden = !expanded;
-    });
+  /** The feature a rendered element belongs to. @param {MDProject} project @param {Element} element @returns {MDFeature | null} */
+  function elementFeature(project, element) {
+    const featureElement = element.closest("[data-feature]");
+    return featureElement ? project.features[Number(featureElement.getAttribute("data-feature"))] || null : null;
   }
 
-  /** @param {string} selector @param {boolean[] | undefined} states */
-  function restoreNotes(selector, states) {
-    document.querySelectorAll(selector).forEach((note, index) => {
-      const expanded = states?.[index] ?? false;
+  /** The task a rendered card shows. @param {MDProject} project @param {Element} card @returns {MDTask | null} */
+  function cardTask(project, card) {
+    return elementFeature(project, card)?.tasks[Number(card.getAttribute("data-task"))] || null;
+  }
+
+  /** @param {MDProject} project @param {MDViewState} [viewState] */
+  function restoreViewState(project, viewState) {
+    if (!viewState) return;
+    document.querySelectorAll(viewSelectors.cards).forEach(card => {
+      const body = /** @type {HTMLElement} */ (card.querySelector(".card-body"));
+      if (card.classList.contains("bodyless-task")) {
+        card.removeAttribute("aria-expanded");
+        body.hidden = true;
+        return;
+      }
+      const task = cardTask(project, card);
+      const expanded = Boolean(task && viewState.expandedTasks.has(task));
+      card.setAttribute("aria-expanded", String(expanded));
+      body.hidden = !expanded;
+    });
+    document.querySelectorAll(viewSelectors.notes).forEach(note => {
+      const feature = elementFeature(project, note);
+      const expanded = Boolean(feature && viewState.openNotes.get(feature)?.has(note.getAttribute("data-note") || ""));
       note.classList.toggle("collapsed", !expanded);
       note.setAttribute("aria-expanded", String(expanded));
     });
-  }
-
-  /** @param {MDViewState} [viewState] */
-  function restoreViewState(viewState) {
-    if (!viewState) return;
-    restoreTasks(viewSelectors.tasks, viewState.tasks);
-    restoreTasks(viewSelectors.archivedTasks, viewState.archivedTasks);
-    restoreNotes(viewSelectors.notes, viewState.featureNotes);
-    restoreNotes(viewSelectors.archivedNotes, viewState.archivedNotes);
   }
 
   /** @param {MDTask} task @param {number} taskIndex @param {boolean} [readOnly] */
   function taskMarkup(task, taskIndex, readOnly = false) {
     const content = taskContent(task);
     const { entries: taskTodos, complete: taskComplete, inProgress: taskInProgress } = taskProgress(task);
-    const hasBody = content.blocks.some(block => block.type === "paragraph" || block.type === "note" && block.items.length || block.type === "group" && (Boolean(block.title) || block.descriptions.length || block.todos.length));
+    const hasBody = content.blocks.some(block => block.type === "note" ? block.items.length > 0 : (Boolean(block.title) || block.descriptions.length || block.todos.length));
     return `<section class="card${taskComplete ? " complete" : ""}${taskInProgress ? " in-progress" : ""}${taskTodos.length ? "" : " empty-task"}${hasBody ? "" : " bodyless-task"}" data-task="${taskIndex}"${hasBody ? ' aria-expanded="false"' : ""}>
       <header class="card-header"><h3 class="card-title" data-full-title="${escapeHtml(task.title)}"><span class="title-text">${escapeHtml(task.title)}</span></h3><span class="task-status">${taskStatusMarkup(task)}</span>${readOnly ? "" : `<button class="edit-btn action-btn" data-edit="task" type="button" aria-label="Edit task" data-tooltip="Edit task">${editIcon}</button><button class="delete-btn action-btn" data-delete="task" type="button" aria-label="Delete task" data-tooltip="Delete task">${deleteIcon}</button>`}</header>
       <div class="card-body" hidden>${taskBody(task, readOnly)}</div>
@@ -482,6 +510,25 @@ window.MDManager = window.MDManager || {};
     }
   }
 
+  /** The state of the view controls. The DOM shows it through showViewControls and is never read back. @type {MDViewControls} */
+  const viewControls = { view: "workspace", backlogOpen: false, statsOpen: true };
+
+  /** Applies changes to the view controls and shows the whole state. @param {Partial<MDViewControls>} changes */
+  function showViewControls(changes) {
+    Object.assign(viewControls, changes);
+    const archiveActive = viewControls.view === "archive";
+    segmented.select({ buttons: [document.getElementById("showWorkspaceView"), document.getElementById("showArchiveView")], selected: archiveActive ? 1 : 0 });
+    document.getElementById("content").hidden = archiveActive;
+    document.getElementById("archive").hidden = !archiveActive;
+    for (const id of ["workspaceZoom", "toggleBacklog", "toggleMetadata", "toggleStats", "toggleArchived"]) document.getElementById(id).hidden = archiveActive;
+    document.getElementById("toggleDone").hidden = !archiveActive;
+    document.getElementById("toggleStats").setAttribute("aria-pressed", String(viewControls.statsOpen));
+    document.body.classList.toggle("hide-stats", archiveActive || !viewControls.statsOpen);
+    const backlogButton = /** @type {HTMLButtonElement} */ (document.getElementById("toggleBacklog"));
+    backlogButton.setAttribute("aria-pressed", String(viewControls.backlogOpen));
+    document.getElementById("backlog").hidden = archiveActive || !viewControls.backlogOpen || backlogButton.disabled;
+  }
+
   /** @param {MDProject} project @param {MDViewState | undefined} viewState @param {string} fileName @param {number} featureWidth @param {MDViewOptions} options @param {MDTab | null} tab @param {MDRenderLists} lists */
   function render(project, viewState, fileName, featureWidth, options, tab, lists) {
     statisticsFeatures = lists.statistics;
@@ -539,38 +586,19 @@ window.MDManager = window.MDManager || {};
       </section>`;
     }).join("");
     const archiveActive = viewState?.view === "archive";
-    const showArchivedButton = document.getElementById("toggleArchived");
-    const showDoneButton = document.getElementById("toggleDone");
-    showArchivedButton.hidden = archiveActive;
+    const showArchivedButton = /** @type {HTMLButtonElement} */ (document.getElementById("toggleArchived"));
     showArchivedButton.disabled = false;
     showArchivedButton.setAttribute("aria-pressed", String(Boolean(options.showArchived)));
-    showDoneButton.hidden = !archiveActive;
-    showDoneButton.setAttribute("aria-pressed", String(Boolean(options.showDone)));
-    document.getElementById("workspaceZoom").hidden = archiveActive;
-    document.body.classList.toggle("archive-view-active", archiveActive);
-    segmented.select({ buttons: [document.getElementById("showWorkspaceView"), document.getElementById("showArchiveView")], selected: archiveActive ? 1 : 0 });
-    content.hidden = archiveActive;
-    const archive = document.getElementById("archive");
+    document.getElementById("toggleDone").setAttribute("aria-pressed", String(Boolean(options.showDone)));
     renderArchive(project, lists.archive);
-    archive.hidden = !archiveActive;
     document.getElementById("addFeature").hidden = archiveActive || Boolean(project.tabs.length && !tab);
-    document.getElementById("toggleBacklog").hidden = archiveActive;
-    document.getElementById("toggleMetadata").hidden = archiveActive;
-    const statsButton = document.getElementById("toggleStats");
-    statsButton.hidden = archiveActive;
-    const statsOpen = viewState ? viewState.statsOpen : true;
-    statsButton.setAttribute("aria-pressed", String(statsOpen));
-    document.body.classList.toggle("hide-stats", archiveActive || !statsOpen);
     const backlog = document.getElementById("backlog");
-    const backlogButton = document.getElementById("toggleBacklog");
-    const backlogOpen = viewState ? viewState.backlogOpen : false;
-    backlogButton.disabled = false;
-    backlogButton.setAttribute("aria-pressed", String(backlogOpen));
+    /** @type {HTMLButtonElement} */ (document.getElementById("toggleBacklog")).disabled = false;
     if (backlogFeature) backlog.dataset.feature = String(project.features.indexOf(backlogFeature));
     else backlog.removeAttribute("data-feature");
     backlog.innerHTML = backlogContents(backlogFeature || lists.emptyBacklog);
-    backlog.hidden = archiveActive || !backlogOpen;
-    restoreViewState(viewState);
+    showViewControls({ view: archiveActive ? "archive" : "workspace", statsOpen: viewState ? viewState.statsOpen : true, backlogOpen: viewState ? viewState.backlogOpen : false });
+    restoreViewState(project, viewState);
     app.layout.equalizeReleaseHeaders();
     app.layout.layout();
   }
@@ -608,7 +636,6 @@ window.MDManager = window.MDManager || {};
     app.layout.statusChanged();
   }
 
-  /** @param {number} timestamp */
   /** Two lines: “Today”, “Yesterday” or DD.MM.YYYY above HH:MM (as in MD_Calendar). @param {number} timestamp */
   function formatRecentTime(timestamp) {
     const date = new Date(timestamp);
@@ -629,18 +656,13 @@ window.MDManager = window.MDManager || {};
     document.getElementById("appVersion").hidden = false;
     document.getElementById("appClock").hidden = true;
     document.getElementById("projectStats").hidden = true;
-    document.getElementById("workspaceZoom").hidden = true;
-    document.body.classList.remove("archive-view-active");
-    segmented.select({ buttons: [document.getElementById("showWorkspaceView"), document.getElementById("showArchiveView")], selected: 0 });
-    document.getElementById("archive").hidden = true;
     document.getElementById("archive").innerHTML = "";
-    document.getElementById("toggleBacklog").disabled = true;
-    document.getElementById("toggleBacklog").setAttribute("aria-pressed", "false");
-    document.getElementById("toggleArchived").disabled = true;
-    document.getElementById("toggleArchived").hidden = false;
+    /** @type {HTMLButtonElement} */ (document.getElementById("toggleBacklog")).disabled = true;
+    /** @type {HTMLButtonElement} */ (document.getElementById("toggleArchived")).disabled = true;
     document.getElementById("toggleArchived").setAttribute("aria-pressed", "false");
-    document.getElementById("toggleDone").hidden = true;
-    document.getElementById("backlog").hidden = true;
+    showViewControls({ view: "workspace", backlogOpen: false });
+    // The start screen has no features to zoom.
+    document.getElementById("workspaceZoom").hidden = true;
     document.getElementById("watermark").hidden = false;
     document.getElementById("content").innerHTML = `<div class="empty start-screen">
       <section class="recent-files" aria-labelledby="recentFilesTitle"><h2 id="recentFilesTitle">Recent files</h2>
@@ -680,14 +702,19 @@ window.MDManager = window.MDManager || {};
   }
 
   app.render = {
+    viewControls: () => ({ ...viewControls }),
+    showViewControls,
     tabSwitcher: renderTabSwitcher,
     project: render,
     archive: renderArchive,
     viewSelectors,
+    elementFeature,
+    cardTask,
     archiveFeaturePopover: renderArchiveFeaturePopover,
     start: showStart,
     saveError: showSaveError,
     featureWidth: setFeatureWidth,
+    featureWidths,
     updateTodo,
     statistics: renderStatistics,
     statisticsPlot: renderStatisticsPlot,
@@ -696,11 +723,6 @@ window.MDManager = window.MDManager || {};
     // memoised accessor lets the search index reuse that work instead of parsing the
     // whole project a second time. Its cache is reset with every render and dropped per
     // task in `updateTodo`, so callers always see current content.
-    taskContent,
-    equalizeReleaseHeaders: app.layout.equalizeReleaseHeaders,
-    layout: app.layout.layout,
-    fitTitles: app.layout.fitTitles,
-    startTitleScroll: app.layout.startTitleScroll,
-    stopTitleScroll: app.layout.stopTitleScroll
+    taskContent
   };
 })(window.MDManager);

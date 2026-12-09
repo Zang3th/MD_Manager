@@ -680,6 +680,8 @@ Stats und Backlog bleiben davon unberührt.
 - [x] ~Projekt umbenennen ergänzen~
 - [x] ~Optik der Notifications verbessern~
 - [x] ~Mehrfachklicken bei fehlenden Dateien abfangen~
+- [x] ~Große, externe Review laufen lassen~
+- [x] ~Änderungen aus der Review einbringen~
 
 ### .md Erweiterungen
 

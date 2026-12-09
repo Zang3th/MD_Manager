@@ -17,7 +17,8 @@ Plan visually while keeping your project data open, portable, and human-readable
 - Tabs that split one project file into sections with their own workspace and archive.
 - Archive timeline with swimlane visualization, including ranges and paused periods.
 - Progress tracking and statistics via metadata.
-- Drag and drop, copy and paste, and keyboard controls.
+- Drag and drop, copy and paste, and keyboard shortcuts.
+  - The views are operated with the mouse and shortcuts; the Tab key moves focus only inside dialogs.
 - Undo and redo with view-state restoration.
 - Project-wide fuzzy search with keyboard navigation to matching content.
 - External-change detection, reload or overwrite resolution, and retryable saves.
@@ -54,7 +55,7 @@ An example is stored locally in [`data/parsing/Layout.md`](https://github.com/Za
 - Markdown is the canonical project format.
 - Parsing creates plain JavaScript state.
 - Serialization writes state changes back to the open file.
-- File handles for the five most recently opened projects are stored in IndexedDB.
+- File handles for the six most recently opened projects are stored in IndexedDB.
   - Project content remains in its Markdown file.
 
 The document base structure is:
@@ -74,20 +75,23 @@ Format rules:
 - Files without tab headings form one implicit tab. Once a file has tabs, every feature must stand inside one.
 - Tags stand directly above the heading they apply to and are saved in the order `#Archived` or `#Backlog`, then `#Pinned`, then `#Ignored`.
 - The file order is canonical; saving never reorders features. Each tab has its own archive.
+- Saving writes the content of tasks and feature headers that were not changed as it was read; only the blank lines around headings are normalized. A changed one is written in canonical form: text before the first list, then notes, then the rest, with todos as `- [ ]` or `- [x] ~text~`.
+- Only a list item with a checkbox is a todo, and the checkbox alone decides whether it is done. List items without a checkbox stay plain list items, and nested items keep their indentation.
+- Lines inside a fenced code block are content, never labels, todos, or tags. A code block never reaches past a tab, feature, or task heading: without a closing fence it ends there and is reported when the file opens.
 
 Supported tags:
 
 - `#Version` and `#Date` define release metadata.
 - `#Info` and `#Warn` add contextual notes to features and tasks.
 - `#Ignored` preserves the following tab, feature, or task in Markdown while hiding it from the application.
-- `#Archived` marks a finished feature as archived. The feature must be fully done and keeps its position in the file.
+- `#Archived` marks a finished feature as archived. The feature keeps its position in the file. An archived feature that is not complete, with open todos or none at all, opens as active with a warning, and saving removes its tag.
 - `#Backlog` marks the global backlog, the last feature of the file after the last tab. It holds only tasks, with no notes or metadata of its own.
 - `#Pinned` marks one feature per tab for fast navigation and highlighting.
 
 Supported formatting:
 
 - `**bold**`, `*italic*`, `~strikethrough~`, and `` `inline code` ``.
-- Links, paragraphs, and nested unordered lists.
+- Links, paragraphs, nested unordered lists, and fenced code blocks.
 
 ## Technical implementation
 
@@ -114,8 +118,8 @@ MD_Manager/
 ├── tests/
 │   ├── e2e/                 # Playwright interaction and layout tests
 │   └── unit/                # DOM-independent Node.js tests
-├── tools/                   # Build, architecture and statistics checks
-├── types/                   # Global JSDoc type declarations
+├── tools/                   # Build, architecture checks, statistics, module contracts
+├── types/                   # Global JSDoc types and generated module contracts
 ├── ui/                      # Rendering, layout, and interactions
 ├── dist/                    # Generated bundle (npm run build), not committed
 ├── app.js                   # Bundle entry, application wiring and lifecycle
@@ -132,7 +136,7 @@ npm ci
 npm run verify
 ```
 
-The verification pipeline builds the bundle and runs strict TypeScript checking for JavaScript with JSDoc, ESLint with zero warnings, the harness doctor, architecture-boundary checks, unit tests, and Playwright tests in Chromium.
+The verification pipeline builds the bundle and runs strict TypeScript checking for JavaScript with JSDoc against the generated module contracts, ESLint with zero warnings, the harness doctor, architecture-boundary checks, unit tests, and Playwright tests in Chromium.
 
 CI executes the complete pipeline on Windows, Linux, and macOS.
 
@@ -154,7 +158,7 @@ CI executes the complete pipeline on Windows, Linux, and macOS.
     </tr>
   </thead>
   <tbody>
-    <tr><td>master</td><td>09.12.2026</td><td>644</td><td>799</td><td>5,933</td><td>283</td><td>See <a href="https://github.com/Zang3th/MD_Manager/blob/master/docs/Roadmap.md">roadmap</a></td></tr>
+    <tr><td>master</td><td>09.12.2026</td><td>644</td><td>799</td><td>6,042</td><td>301</td><td>See <a href="https://github.com/Zang3th/MD_Manager/blob/master/docs/Roadmap.md">roadmap</a></td></tr>
     <tr><td><a href="https://github.com/Zang3th/MD_Manager/releases/tag/v1.0.0">v1.0.0</a></td><td>30.11.2026</td><td>644</td><td>793</td><td>5,857</td><td>281</td><td>MD_Libs as application core, tabs</td></tr>
     <tr><td><a href="https://github.com/Zang3th/MD_Manager/releases/tag/v0.9.0">v0.9.0</a></td><td>05.10.2026</td><td>609</td><td>707</td><td>5,947</td><td>289</td><td>Archive swimlanes, statistics charts</td></tr>
     <tr><td><a href="https://github.com/Zang3th/MD_Manager/releases/tag/v0.8.0">v0.8.0</a></td><td>15.08.2026</td><td>600</td><td>557</td><td>5,332</td><td>234</td><td>Timeline improvements, workspace search</td></tr>

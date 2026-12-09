@@ -120,7 +120,7 @@ test("the title opens a switcher that lists visible tabs with progress and selec
   await expect(page.locator(title)).toHaveText("Tabs Project/Empty");
 });
 
-test("the project name is renamed in place: Escape cancels, Enter and leaving the field commit, each undoable", async ({ page }) => {
+test("the project name is renamed in place: Escape cancels, Enter and leaving the field commit, each undoable, and a name the file cannot hold is undone", async ({ page }) => {
   await open(page);
   const name = page.locator("#projectTitleName");
   const field = page.locator("#projectTitleInput");
@@ -149,6 +149,13 @@ test("the project name is renamed in place: Escape cancels, Enter and leaving th
   await expect(page.locator(title)).toHaveText("Renamed/Alpha");
   await page.locator("#undoChange").click();
   await expect(page.locator(title)).toHaveText("Tabs Project/Alpha");
+
+  await name.click();
+  await field.fill("Ends with #");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".notification-title").last()).toHaveText("Change not applied");
+  await expect(page.locator(title)).toHaveText("Tabs Project/Alpha");
+  await expect(page.locator("#undoChange")).toBeDisabled();
 });
 
 test("tabs are created, renamed, reordered, and deleted, each undoable", async ({ page }) => {

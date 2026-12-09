@@ -1,6 +1,6 @@
 import { notifications } from "@zang3th/md-libs/ui";
 
-window.MDManager = window.MDManager || {};
+window.MDManager = window.MDManager || /** @type {MDApp} */ ({});
 
 // Notifications of MD_Libs ui/notifications with MD_Manager's symbols, codes and startup blocking.
 (function (app) {
@@ -15,7 +15,7 @@ window.MDManager = window.MDManager || {};
     document.querySelectorAll(".header,.workspace,dialog,.watermark").forEach(element => {
       if (element instanceof HTMLElement) element.inert = true;
     });
-    document.querySelectorAll("button,input,textarea,select").forEach(control => {
+    /** @type {NodeListOf<HTMLButtonElement | HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>} */ (document.querySelectorAll("button,input,textarea,select")).forEach(control => {
       if (!control.closest("#notifications")) control.disabled = true;
     });
   }

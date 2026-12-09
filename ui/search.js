@@ -1,6 +1,6 @@
 import { markdown } from "@zang3th/md-libs/core";
 
-window.MDManager = window.MDManager || {};
+window.MDManager = window.MDManager || /** @type {MDApp} */ ({});
 
 (function (app) {
   const { escapeHtml } = markdown;
@@ -222,7 +222,7 @@ window.MDManager = window.MDManager || {};
 
   /** @param {Element} section @param {number} itemIndex */
   function noteItem(section, itemIndex) {
-    return section.querySelectorAll("p, li > span")[itemIndex] || null;
+    return section.querySelectorAll("p, li > span, pre")[itemIndex] || null;
   }
 
   /** @param {Element} root @param {MDSearchItem} item @returns {Element | null} */
@@ -241,7 +241,7 @@ window.MDManager = window.MDManager || {};
     }
     if (item.kind === "todo") return card.querySelector(`.todo-item[data-line="${item.lineIndex}"]`);
     if (item.kind === "group") return card.querySelectorAll(".task-blocks .todo-separator")[item.itemIndex] || null;
-    return card.querySelectorAll(".task-blocks p")[item.itemIndex] || null;
+    return card.querySelectorAll(".task-blocks :is(p, li > span, pre)")[item.itemIndex] || null;
   }
 
   /** @param {Element} root @param {MDSearchItem} item */

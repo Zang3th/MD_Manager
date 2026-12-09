@@ -80,3 +80,13 @@ test("MD_Libs entry points and SortableJS are allowed only in their layers", t =
   }
   assert.equal(violations.filter(value => value.startsWith("ui/render.js")).length, 1, "core and ui are allowed in ui/");
 });
+
+test("UI changes to persistent data are found whatever the object is called", t => {
+  const root = fixture(t);
+  for (const line of ["source.lines = next;", "entry.value.tab = tab;", "item.isPinned = true;", "target.lines[0] = line;", "board.tasks.splice(0, 1);", "target.tasks = [];", "source.features = list;"]) {
+    write(root, "ui/interactions.js", `${script("interactions")}${line}\n`);
+    assert.ok(checkArchitecture(root).some(value => value.includes("ui/interactions.js: ARCH-UI-002")), line);
+  }
+  write(root, "ui/interactions.js", `${script("interactions")}if (source.lines === next) element.title = "x";\nelement.dataset.tab = "1";\n`);
+  assert.deepEqual(checkArchitecture(root), []);
+});
