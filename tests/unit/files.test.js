@@ -10,11 +10,11 @@ function loadFiles() {
   return { files: window.MDManager.files, window };
 }
 
-test("read and open need write permission, request it only when not granted and use the selected handle", async () => {
+test("reopen and open need write permission, request it only when not granted and use the selected handle", async () => {
   const { files, window } = loadFiles();
   const disk = fakes.fileSystem({ "Project.md": "# Project" });
   const granted = disk.fileHandle("Project.md");
-  assert.equal(await files.read({ async requestPermission() { return "denied"; } }), null);
+  assert.equal(await files.reopen({ async requestPermission() { return "denied"; } }), null);
   window.showOpenFilePicker = async () => [granted];
   const opened = await files.open();
   assert.equal(opened.handle, granted);
