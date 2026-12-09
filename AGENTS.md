@@ -2,7 +2,8 @@
 
 ## Principles
 
-- Implement only what is explicitly requested, using the smallest localized solution.
+- Implement what is requested with the solution that fits the overall architecture best. Keep the whole architecture in view, not only the lines being changed.
+- Cleanup is explicitly allowed and wanted. When a change touches code that is duplicated, misplaced, or no longer fits the architecture, restructure it as part of the work item instead of building around it.
 - Preserve existing and unrelated behavior.
 - Use plain HTML, CSS, and JavaScript.
 - No production frameworks, web server, or CDN.
@@ -11,9 +12,11 @@
 - Production dependencies are SortableJS (its UMD build `sortablejs/Sortable.min.js`) and MD_Libs, both installed through npm. SortableJS has an exact version. MD_Libs always follows its master (`github:Zang3th/MD_Libs#master`); `package-lock.json` pins the commit that `npm ci` installs, so after every MD_Libs push run `npm update @zang3th/md-libs` and commit the lock file.
 - Test-only dependencies and package-manager tooling are permitted.
 - Nothing the user can see or experience may change when code moves into MD_Libs or when the build step is introduced: appearance, texts, interaction, timing, keyboard and drag-and-drop behavior, search results, and the content and handling of files stay identical. Internal structure, interfaces, generalizations, and improvements are allowed as long as that holds. End-to-end assertions and visual baselines stay unchanged and prove it; only test helpers that reached into removed internals may be rewritten to act like a user. Unit tests may follow changed internal interfaces or move into MD_Libs, provided the covered behavior stays covered. End-to-end tests are reduced only with the user's approval.
-- Do not add unrequested features, abstractions, fallbacks, documentation, configuration, or polish.
+- Do not add unrequested features, fallbacks, documentation, configuration, or polish, and no unnecessary abstractions.
 - Regression tests for requested product behavior are part of that behavior and do not require a separate request. Add or update the smallest deterministic regression coverage needed for every behavior change, following the Tests section.
-- Follow requirements literally; when ambiguous, choose the simplest interpretation.
+- Follow requirements as intended; when ambiguous, ask or choose the interpretation that fits the architecture.
+- Keep one implementation of each rule. When two copies of the same logic can disagree, remove one instead of adding a test that keeps them in sync.
+- Comments describe the current code, not its history; history belongs in commit messages.
 
 ## Architecture
 
@@ -21,12 +24,12 @@
 - Keep transient application state as plain JavaScript data.
 - `domain/` contains pure business rules and state transitions and must not access the DOM, files, browser APIs, or SortableJS.
 - `ui/render.js` renders state and contains no business or persistence logic.
-- `ui/interactions.js` handles DOM events and SortableJS callbacks.
+- `ui/interactions.js` handles DOM events and SortableJS callbacks. Self-contained UI parts (`ui/statistics.js`, `ui/archive-pointer.js`, `ui/tab-dialog.js`, `ui/clipboard.js`) live in their own modules and receive what they need from the outside as parameters.
 - UI interactions must call domain operations instead of directly changing persistent data.
 - `io/` handles local file access and Markdown parsing or serialization only and must not access the DOM.
 - `io/markdown.js` must also remain independent of files and browser APIs.
 - `app.js` wires the layers together.
-- Production files are ES modules that share one global namespace, `window.MDManager`, instead of exporting. Only `app.js` imports production modules, once each, in the order domain, IO, UI; SortableJS is imported only by `app.js` (first, to keep its load order) and `ui/interactions.js`. MD_Libs entry points follow the layers: `domain/` imports `@zang3th/md-libs/core`, `io/` also `/platform`, `ui/` also `/ui`.
+- Production files are ES modules that share one global namespace, `window.MDManager`, instead of exporting. Only `app.js` imports production modules, once each, in the order domain, IO, UI; SortableJS is imported only by `app.js` (first, to keep its load order) and `ui/interactions.js`. MD_Libs entry points follow the layers: `domain/` imports `@zang3th/md-libs/core`, `io/` also `/platform`, `ui/` also `/ui`. The namespace is typed as `MDApp` in `types/global.d.ts`. Its module contracts in `types/contracts.d.ts` are generated from the modules' JSDoc: after changing a module's API, run `npm run contracts`; `npm run check:types` fails while they are out of date.
 
 ## Layout
 
@@ -56,7 +59,8 @@
 - Red-team the specification before changing code: check unhappy paths, missing contracts, scope creep, oversized steps, test gaps, cross-platform effects, accessibility, persistence, undo/redo, and repeated-work or layout costs.
 - Implement the specification in small ordered steps that each leave the project working. Update the specification before expanding scope; never improvise unrecorded product behavior.
 - Map every acceptance criterion to deterministic evidence at the cheapest layer that can prove it, as defined in the Tests section, and use explicit measurements for material performance claims.
-- Finish with a review packet containing changed files and reasons, acceptance evidence, regression coverage, every added end-to-end test with the existing tests that were considered and why none could be extended, removed or merged tests with the coverage that replaces them, exact commands and results, manual verification when relevant, and remaining risks or skipped evidence.
+- Before the review packet, review the touched area against the architecture and clean it up. Record in the review packet what was cleaned up and which structural problems were noticed but deliberately deferred.
+- Finish with a review packet containing changed files and reasons, cleanup done and deferred, acceptance evidence, regression coverage, every added end-to-end test with the existing tests that were considered and why none could be extended, removed or merged tests with the coverage that replaces them, exact commands and results, manual verification when relevant, and remaining risks or skipped evidence.
 - After completion, reset `docs/work/current.md` to its defined empty state. `docs/Roadmap.md` remains user-owned and changes only on explicit request.
 
 ## User Experience
@@ -100,6 +104,7 @@ Tests are maintained code with a runtime cost on every local run, agent iteratio
 - A flow is a sequence of user actions, such as activating a search result. Timing, target, expansion, or animation of that sequence are aspects of the same flow, not new flows.
 - Before writing a test, search the existing tests for the flow, selector, action, or message. Add a new aspect of an already exercised flow to the existing test and adjust its name; a new end-to-end test needs a flow that no existing test exercises.
 - One test covers one flow, and its name states that flow. Do not combine different flows in one test.
+- Name test files and tests after the module or behavior they cover, never after the work session that added them.
 - Keep helpers shared by several spec files in `tests/e2e/fixtures.js` and reuse them instead of copying them into a spec file.
 - Parameterize over themes, device pixel ratios, or viewport sizes only where the behavior differs between them.
 
